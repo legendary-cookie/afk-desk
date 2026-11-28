@@ -109,7 +109,7 @@ const el = Object.fromEntries([
   'safety-ominous', 'safety-ominous-level', 'safety-ominous-cooldown', 'safety-apple', 'safety-apple-health', 'safety-apple-preference', 'safety-armor', 'safety-armor-threshold', 'safety-eat', 'safety-food', 'safety-food-priority', 'safety-food-golden', 'safety-auto-totem', 'safety-totem', 'safety-disconnect', 'safety-health', 'safety-cooldown', 'safety-armor-disconnect', 'safety-armor-disconnect-threshold', 'safety-totem-disconnect', 'safety-disconnect-notify', 'safety-schedule', 'safety-start', 'safety-end', 'safety-day-0', 'safety-day-1', 'safety-day-2', 'safety-day-3', 'safety-day-4', 'safety-day-5', 'safety-day-6',
   'account-list', 'account-count', 'add-account', 'import-profile-share', 'share-profile', 'open-settings', 'toggle-sidebar', 'open-command-center', 'command-dialog', 'command-search', 'command-results', 'close-command-center',
   'quick-scale', 'quick-scale-number', 'reset-scale', 'quick-scale-value', 'quick-workspace-design', 'quick-color-theme', 'workspace-design', 'color-theme', 'display-menu', 'console-menu',
-  'update-banner', 'update-message', 'update-open', 'update-dismiss', 'check-updates', 'export-logs', 'update-check-enabled', 'streamer-quick-toggle', 'streamer-mode', 'macro-menu', 'settings-dialog', 'close-settings', 'start-with-windows', 'notifications-enabled', 'notify-attach-pov', 'notify-attach-inventory', 'notify-pov-offscreen', 'stagger-startup-connections', 'use-launcher-pack-cache', 'startup-connection-delay', 'save-settings', 'empty-state',
+  'update-banner', 'update-message', 'update-open', 'update-dismiss', 'check-updates', 'export-logs', 'update-check-enabled', 'streamer-quick-toggle', 'streamer-mode', 'macro-menu', 'settings-dialog', 'close-settings', 'start-with-windows', 'run-in-background', 'notifications-enabled', 'notify-attach-pov', 'notify-attach-inventory', 'notify-pov-offscreen', 'stagger-startup-connections', 'use-launcher-pack-cache', 'startup-connection-delay', 'save-settings', 'empty-state',
   'dashboard', 'account-title', 'app-version', 'settings-app-version', 'edit-account', 'open-logs', 'open-automations', 'open-pov', 'connection-button', 'status-banner',
   'header-server', 'header-version', 'status-name', 'status-detail', 'server-address', 'detail-username', 'detail-server', 'detail-version', 'detail-antiafk', 'detail-environment', 'detail-water', 'detail-health',
   'detail-hunger', 'detail-coordinates', 'detail-chest', 'detail-dimension', 'detail-safety', 'inventory-count', 'inventory-grid', 'auto-deposit-toggle', 'hold-selected', 'equip-destination', 'equip-selected',
@@ -1995,6 +1995,7 @@ async function openSettingsDialog() {
     const settings = await api.getSettings()
     state.settings = settings
     el['start-with-windows'].checked = settings.startWithWindows === true
+    el['run-in-background'].checked = settings.runInBackground === true
     el['notifications-enabled'].checked = settings.notificationsEnabled === true
     el['notify-attach-pov'].checked = settings.notifyAttachPov === true
     el['notify-attach-inventory'].checked = settings.notifyAttachInventory === true
@@ -2029,6 +2030,7 @@ async function saveSettings() {
     state.settings = await api.saveSettings({
       ...state.settings,
       startWithWindows: el['start-with-windows'].checked,
+      runInBackground: el['run-in-background'].checked,
       notificationsEnabled: el['notifications-enabled'].checked,
       notifyAttachPov: el['notify-attach-pov'].checked,
       notifyAttachInventory: el['notify-attach-inventory'].checked,

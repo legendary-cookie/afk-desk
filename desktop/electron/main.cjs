@@ -1,4 +1,4 @@
-const { app, BrowserWindow, ipcMain, shell, safeStorage, Notification, dialog, net } = require('electron')
+const { app, BrowserWindow, ipcMain, shell, safeStorage, Notification, dialog, net, Tray, Menu } = require('electron')
 const { fetchWithPolicy } = require('./net-policy.cjs')
 const { compareVersions, shouldCheck, makeBundle } = require('./support-tools.cjs')
 const path = require('node:path')
@@ -28,6 +28,13 @@ const documentUrl = pathToFileURL(documentPath).href
 
 let mainWindow
 let core
+let tray = null
+let quitting = false
+let trayHintShown = false
+// One copy of AFK Desk per user: a second copy would log the same startup accounts in
+// again (and kick the first). A second launch reopens the existing window instead.
+const isSecondInstance = !smokeTest && app.requestSingleInstanceLock?.() === false
+if (isSecondInstance) app.quit()
 let embeddedServer = null
 let storageErrorShown = false
 const offscreenPov = createOffscreenPov({
@@ -63,6 +70,8 @@ function createWindow() {
     }
   })
   restrictWindow(mainWindow)
+  mainWindow.on?.('close', () => { if (keepRunningInBackground()) showTray() })
+  mainWindow.on?.('closed', () => { mainWindow = null })
   if (smokeTest) {
     const deadline = setTimeout(() => app.exit(1), 20000)
     mainWindow.webContents.once('did-finish-load', async () => {
@@ -88,6 +97,7 @@ function createWindow() {
 }
 
 app.whenReady().then(async () => {
+  if (isSecondInstance) return // quitting; never start bots in a second copy
   const userDataPath = app.getPath('userData')
   const secretBox = createElectronSecretBox(safeStorage)
   const auth = new AuthManager({ dataDir: userDataPath })
@@ -252,10 +262,51 @@ app.whenReady().then(async () => {
 })
 
 app.on('window-all-closed', () => {
+  // In background mode the window is destroyed (freeing its renderer and GPU memory)
+  // while bots keep running here; the tray reopens it or quits.
+  if (keepRunningInBackground()) return
   if (process.platform !== 'darwin') app.quit()
 })
 
+app.on('second-instance', () => showMainWindow())
+
+function keepRunningInBackground() {
+  if (smokeTest || quitting || !core) return false
+  try { return core.settings.get().runInBackground === true } catch { return false }
+}
+
+function showMainWindow() {
+  if (!core) return
+  if (mainWindow && !mainWindow.isDestroyed()) {
+    if (mainWindow.isMinimized()) mainWindow.restore()
+    mainWindow.show()
+    mainWindow.focus()
+    return
+  }
+  createWindow()
+}
+
+function showTray() {
+  if (!tray) {
+    tray = new Tray(path.join(__dirname, '..', 'assets', process.platform === 'win32' ? 'afk-desk.ico' : 'afk-desk-icon.png'))
+    tray.setToolTip('AFK Desk: bots are running')
+    tray.setContextMenu(Menu.buildFromTemplate([
+      { label: 'Open AFK Desk', click: () => showMainWindow() },
+      { type: 'separator' },
+      { label: 'Quit AFK Desk', click: () => { quitting = true; app.quit() } }
+    ]))
+    tray.on('click', () => showMainWindow())
+  }
+  if (!trayHintShown && process.platform === 'win32') {
+    trayHintShown = true
+    try { tray.displayBalloon({ title: 'AFK Desk is still running', content: 'Your accounts stay online. Open or quit AFK Desk from this icon.' }) } catch {}
+  }
+}
+
 app.on('before-quit', () => {
+  quitting = true
+  try { tray?.destroy() } catch {}
+  tray = null
   offscreenPov.close()
   void embeddedServer?.stop()
   void core?.shutdown()

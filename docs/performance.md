@@ -53,8 +53,8 @@ Idle breakdown (no accounts): main process ~189 MB, window ~95 MB, GPU process
 
 | Option | Verdict | Why |
 |---|---|---|
-| **Run in background (tray)**: closing the window destroys it while bots keep running in the main process; a tray icon reopens it | **Recommended next** | There is no tray mode today, so the window (~95 MB) and GPU process (~145 MB) run as long as any bot does. Freeing them roughly halves idle RAM without a rewrite. |
-| Optional "reduce graphics" setting (`app.disableHardwareAcceleration()`) | Worth offering | Removes the ~145 MB GPU process at the cost of smoother 3D view. Needs a restart, so it must be a setting, not a default. |
+| **Run in background (tray)**: closing the window destroys it while bots keep running in the main process; a tray icon reopens it | **Built** (Settings → "Keep bots running when the window is closed", off by default) | Measured: closing the window frees the window process (~95-100 MB). Chromium keeps its GPU process (~110 MB) alive with no windows and Electron has no API to stop it, so the saving is about a fifth of idle RAM, not half. |
+| Optional "reduce graphics" setting (`--disable-gpu` / `app.disableHardwareAcceleration()`) | Not worth it | Measured: the GPU process does not go away, it only drops from ~110 MB to ~70 MB (software drawing), at the cost of a less smooth 3D view and a restart. |
 | Move bots to an Electron `utilityProcess` | Later, if needed | Isolates bot crashes from the UI and is the cleaner basis for a tray mode, but the bots' memory stays the same; it does not shrink the footprint by itself. |
 | Tauri 2 shell with a Node.js sidecar | Not now | On Windows Tauri uses WebView2, which is Chromium as well; reported savings there are mixed. The bot engine would still need a Node sidecar, and the whole preload/IPC layer would be rewritten. High cost, uncertain gain. |
 | Rewrite the bot engine in Rust ([azalea](https://github.com/azalea-rs/azalea)) | No | Azalea targets one Minecraft version per release (currently 26.1) and has no Forge or Bedrock support; AFK Desk supports a wide version range, Forge and Bedrock. That would be a downgrade. |
