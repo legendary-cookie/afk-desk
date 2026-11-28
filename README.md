@@ -131,6 +131,8 @@ npm test
 npm start
 ```
 
+`npm run test:e2e` drives the real app with Playwright (startup, Settings, background mode). Each launch uses its own temporary data folder through `AFKDESK_USER_DATA`, so your accounts are never opened or connected; the run fails if your real `accounts.json` changes.
+
 To build the Windows installer into `desktop/dist/`:
 
 ```powershell
