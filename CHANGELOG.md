@@ -10,6 +10,10 @@ For the complete desktop history from 0.1.0 onward, including source tags, insta
 - Desktop: non-breaking lockfile updates for @xmldom/xmldom, fast-uri, js-yaml and undici (all in the electron-builder build toolchain) clear the four high advisories. Nothing in the shipped production dependency tree changed.
 - Desktop: `npm audit fix` updated the electron-builder build toolchain (electron-builder 26.15.7 to 26.18.1, xmldom, fast-uri, js-yaml, undici and others). Build-time packages only; nothing that ships in the app changed.
 
+### Fixed
+
+- Docker: the arm64 image build no longer fails when the native RakNet compile fails. The build already fell back to the JavaScript RakNet, but the later `npm prune` reinstalled and rebuilt the removed package (and on a successful rebuild silently undid the fallback, so `AFKDESK_SKIP_RAKNET_NATIVE=1` had no effect).
+
 ## Desktop and Android 0.11.0-beta.5 — 2026-11-06
 
 ### Fixed
@@ -76,7 +80,6 @@ For the complete desktop history from 0.1.0 onward, including source tags, insta
 
 ### Fixed
 
-- Docker: the arm64 image build no longer fails when the native RakNet compile fails. The build already fell back to the JavaScript RakNet, but the later `npm prune` reinstalled and rebuilt the removed package (and on a successful rebuild silently undid the fallback, so `AFKDESK_SKIP_RAKNET_NATIVE=1` had no effect).
 - Wall tiles fill properly, don't flicker between refreshes, explain the live-feed limit, and show rounded numbers.
 - The new buttons no longer overflow the collapsed sidebar; the tour only opens for new users; interface scale goes down to 50%.
 
