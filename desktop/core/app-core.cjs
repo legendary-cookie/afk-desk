@@ -115,6 +115,7 @@ class AppCore {
     const profilesPath = path.join(userDataPath, 'profiles')
     const managerOptions = {
       profilesPath,
+      secretBox, // encrypts the Microsoft token cache
       // Launcher caches (.minecraft, ModrinthApp, PrismLauncher...) live in the
       // system app-data folder, NOT in AFK Desk's own userData folder.
       appDataPath: resolveSystemAppData(process.env, userDataPath),
@@ -136,7 +137,7 @@ class AppCore {
     } else {
       this.botManager = new MultiEditionBotManager({
         java: new BotManager(managerOptions),
-        bedrock: new BedrockBotManager({ profilesPath, emit: managerOptions.emit })
+        bedrock: new BedrockBotManager({ profilesPath, secretBox, emit: managerOptions.emit })
       })
     }
     this.macroLibrary = new MacroLibraryStore(userDataPath)
@@ -186,7 +187,7 @@ class AppCore {
 
     this.accounts = {
       list: () => this.store.list().map(publicAccount),
-      bulkAppearance: ({ ids, change } = {}) => bulkChange(this.store.list(), ids, change, { profilesPath }),
+      bulkAppearance: ({ ids, change } = {}) => bulkChange(this.store.list(), ids, change, { profilesPath, secretBox }),
       save: (input) => this._saveAccount(input),
       delete: (id) => {
         this.cancelStartupConnection(id)
@@ -993,6 +994,9 @@ function validateAccount(input, existing, secretBox, normalizeSkinUrl = defaultN
   const host = String(input?.host || '').trim()
   const username = String(input?.username || '').trim()
   if (!host) throw new Error('Server address is required.')
+  // Same rule as proxy hosts: share links can carry a host, and it reaches the
+  // proxy CONNECT line, where a line break would inject headers.
+  if (host.length > 255 || /[\x00-\x20\x7f]/.test(host)) throw new Error('Enter a valid server address.')
   if (!username) throw new Error('Microsoft account email is required.')
   const edition = normalizeEdition(input?.edition ?? existing?.edition)
   const port = Number(input?.port) || (edition === 'bedrock' ? 19132 : 25565)

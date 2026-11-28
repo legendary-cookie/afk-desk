@@ -1,6 +1,7 @@
 const povMath = require('../assets/pov-math.js')
 const { boundedAction, queueInventoryAction } = require('./inventory-action.cjs')
 const hud = require('./hud.cjs')
+const { tokenCache } = require('../core/token-cache.cjs')
 const { isWithinSchedule, deferSafety, installSafety } = require('./safety.cjs')
 const path = require('node:path')
 const { sampleGrid, goalPosition, entityType, PALETTE } = require('./minimap.cjs')
@@ -60,6 +61,7 @@ const DEFAULT_SERVER_CHANGE_KICK_PATTERN = /kicked from|you were sent to|server 
 class BotManager {
   constructor({
     profilesPath,
+    secretBox,
     emit,
     createBot = mineflayer.createBot,
     scheduleReconnectTimer = setTimeout,
@@ -77,6 +79,7 @@ class BotManager {
     viewDistance = () => BASE_VIEW_DISTANCE
   }) {
     this.profilesPath = profilesPath
+    this.secretBox = secretBox
     this.emit = emit
     this.createBot = createBot
     this.scheduleReconnectTimer = scheduleReconnectTimer
@@ -124,7 +127,7 @@ class BotManager {
       username: account.username,
       auth: 'microsoft',
       version: connectionVersion || false,
-      profilesFolder,
+      profilesFolder: tokenCache(profilesFolder, this.secretBox),
       connect: createProxyConnect(account.proxy, { host: account.host, port: Number(account.port) || 25565 }),
       hideErrors: true,
       checkTimeoutInterval: 45_000,

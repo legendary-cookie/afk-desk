@@ -75,8 +75,10 @@ Open `https://afk.example.com`. `Caddyfile.example` proxies to `afkdesk:8787`,
 preserving Host and WebSockets; Caddy supplies forwarded HTTPS information.
 `AFKDESK_TRUST_PROXY=1` satisfies the wildcard bind policy and enables Secure
 cookies behind Caddy. AFK Desk has no published host port. Its allowed Host is
-the configured domain. Keep the Docker network private: trusted proxy mode
-trusts forwarded headers from any peer that can reach the backend.
+the configured domain. Forwarded headers are believed only from the peers in
+`AFKDESK_TRUSTED_PROXIES` (here `caddy`, resolved by service name) and from
+loopback; a request from any other peer is judged by its own address, so it
+cannot fake its IP to get around the login lockout.
 
 All variants' backend sockets are also reachable by the Docker host and peers
 deliberately attached to their bridge network. No host publication in the
@@ -94,7 +96,8 @@ named volumes inherit `/data` ownership. Existing/bind-mounted data must already
 be writable by UID 10001; the container never starts as root to repair it.
 
 `AFKDESK_DATA`, `AFKDESK_BIND`, `AFKDESK_PORT`, `AFKDESK_ALLOWED_HOSTS` (comma-separated),
-`AFKDESK_SECRET_KEY`, and `AFKDESK_TRUST_PROXY` are read by the current CLI.
+`AFKDESK_SECRET_KEY`, `AFKDESK_TRUST_PROXY`, and `AFKDESK_TRUSTED_PROXIES` (comma-separated
+IPs, CIDR ranges or hostnames; loopback is always trusted) are read by the current CLI.
 If changing the internal port, change the Compose publication/proxy too; the
 image healthcheck follows `AFKDESK_PORT`. `TZ` defaults to UTC. The design names
 `AFKDESK_LOG_LEVEL`, but this R2 CLI does not consume it; logs go to stdout/stderr.

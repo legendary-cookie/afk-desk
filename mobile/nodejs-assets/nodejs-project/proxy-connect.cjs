@@ -47,6 +47,8 @@ function connectHttp(client, proxy, destination) {
   const onTimeout = () => fail(new Error('Proxy connection timed out.'))
   const onConnect = () => {
     const authority = formatAuthority(destination.host, destination.port)
+    // A line break in the target would add headers ahead of Proxy-Authorization.
+    if (/[\x00-\x20\x7f]/.test(authority)) return fail(new Error('Invalid server address.'))
     const headers = [`CONNECT ${authority} HTTP/1.1`, `Host: ${authority}`, 'Proxy-Connection: Keep-Alive']
     if (proxy.username || proxy.password) headers.push(`Proxy-Authorization: Basic ${Buffer.from(`${proxy.username || ''}:${proxy.password || ''}`).toString('base64')}`)
     socket.write(`${headers.join('\r\n')}\r\n\r\n`)

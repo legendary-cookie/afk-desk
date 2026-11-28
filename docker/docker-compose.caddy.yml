@@ -11,6 +11,8 @@ services:
       AFKDESK_PORT: "8787"
       AFKDESK_ALLOWED_HOSTS: ${AFKDESK_DOMAIN:?Set your HTTPS domain}
       AFKDESK_TRUST_PROXY: "1"
+      # Forwarded headers are believed only from Caddy (resolved by service name).
+      AFKDESK_TRUSTED_PROXIES: caddy
       AFKDESK_SECRET_KEY: ${AFKDESK_SECRET_KEY:-}
       TZ: ${TZ:-UTC}
     volumes:

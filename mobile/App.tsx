@@ -312,13 +312,24 @@ function App(): React.JSX.Element {
       setChat(click.value);
       return;
     }
+    // Commands and links in chat come from the server: show exactly what a tap does first.
     if (click.action === 'run_command') {
-      try { await engineCommand({action: 'chat', accountId: selected.id, value: click.value}); }
-      catch (error: any) { Alert.alert('Command failed', error.message); }
+      const value = click.value;
+      Alert.alert('Run this command?', value, [
+        {text: 'Cancel', style: 'cancel'},
+        {text: 'Run', onPress: () => {
+          engineCommand({action: 'chat', accountId: selected.id, value})
+            .catch((error: any) => Alert.alert('Command failed', error.message));
+        }},
+      ]);
       return;
     }
     if (click.action === 'open_url') {
-      await openExternalUrl(click.value);
+      const url = click.value;
+      Alert.alert('Open this link?', url, [
+        {text: 'Cancel', style: 'cancel'},
+        {text: 'Open', onPress: () => { openExternalUrl(url); }},
+      ]);
       return;
     }
     await Share.share({message: click.value});

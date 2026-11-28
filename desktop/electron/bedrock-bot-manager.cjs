@@ -1,5 +1,6 @@
 const path = require('node:path')
 const { profilePath, validateProfileId } = require('./profile-path.cjs')
+const { tokenCache } = require('../core/token-cache.cjs')
 const bedrock = require('bedrock-protocol')
 const minecraftData = require('minecraft-data')
 const { MacroActionError } = require('./macro/contract.cjs')
@@ -12,8 +13,9 @@ function raknetBackend () {
 }
 
 class BedrockBotManager {
-  constructor({ profilesPath, emit, createClient = bedrock.createClient, timers = globalThis, random = Math.random } = {}) {
+  constructor({ profilesPath, secretBox, emit, createClient = bedrock.createClient, timers = globalThis, random = Math.random } = {}) {
     this.profilesPath = profilesPath
+    this.secretBox = secretBox
     this.emit = emit
     this.createClient = createClient
     this.timers = timers
@@ -39,7 +41,7 @@ class BedrockBotManager {
       username: account.username,
       version: account.version || SUPPORTED_VERSION,
       offline: false,
-      profilesFolder,
+      profilesFolder: tokenCache(profilesFolder, this.secretBox),
       raknetBackend: raknetBackend(),
       skipPing: true,
       useRaknetWorkers: false,

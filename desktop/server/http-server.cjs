@@ -6,6 +6,7 @@ const path = require('node:path')
 const { WebSocketServer, WebSocket } = require('ws')
 const { AuthManager, scopeAllows } = require('./auth.cjs')
 const { createApiRouter, sanitizeRemoteOutput, remoteEvent, recordAudit } = require('./api-routes.cjs')
+const { createTrustedProxies } = require('./trusted-proxies.cjs')
 
 const MAX_BODY_BYTES = 256 * 1024 // 256 KB
 const HOURLY_WARNING_MS = 60 * 60 * 1000 // 1 hour
@@ -348,6 +349,7 @@ function createRemoteServer({
   port: portOption,
   allowedHosts: allowedHostsOption,
   trustProxy: trustProxyOption,
+  trustedProxies: trustedProxiesOption,
   iUnderstandPlainHttp = false,
   enableSetupToken = false,
   now = Date.now,
@@ -368,6 +370,10 @@ function createRemoteServer({
   const trustProxy = trustProxyOption !== undefined
     ? Boolean(trustProxyOption)
     : /^(?:1|true|yes)$/i.test(String(process.env.AFKDESK_TRUST_PROXY || ''))
+  // Forwarded headers count only from these peers (loopback is always included).
+  const trustedProxies = createTrustedProxies(
+    trustedProxiesOption !== undefined ? trustedProxiesOption : (process.env.AFKDESK_TRUSTED_PROXIES || ''),
+    { timers, logger })
   const allowedHostsInput = allowedHostsOption !== undefined
     ? allowedHostsOption
     : (process.env.AFKDESK_ALLOWED_HOSTS || '')
@@ -417,8 +423,14 @@ function createRemoteServer({
   const assetsDir = path.resolve(__dirname, '..', 'assets')
   const bridgeFile = path.resolve(__dirname, 'browser-bridge.js')
 
+  // A peer that reaches the port directly controls every forwarded header, so they
+  // are believed only when the connection itself comes from a trusted proxy.
+  function fromTrustedProxy(req) {
+    return trustProxy && trustedProxies.isTrusted(req.socket?.remoteAddress)
+  }
+
   function getClientIp(req) {
-    if (trustProxy) {
+    if (fromTrustedProxy(req)) {
       // Use the RIGHT-most entry: it is appended by our own trusted proxy. Earlier
       // entries are client-controlled (e.g. a spoofed "127.0.0.1" would otherwise
       // grant the loopback lockout exemption and allow unlimited password guessing).
@@ -430,7 +442,7 @@ function createRemoteServer({
 
   function isSecureRequest(req) {
     if (req.socket?.encrypted) return true
-    if (trustProxy) {
+    if (fromTrustedProxy(req)) {
       const proto = String(req.headers['x-forwarded-proto'] || '').split(',')[0].trim().toLowerCase()
       if (proto === 'https') return true
     }
@@ -789,6 +801,18 @@ function createRemoteServer({
       logger.log?.(`[AFK Desk Server] Detected Tailscale address(es): ${tailscaleAddrs.map((a) => a.address).join(', ')}`)
     }
 
+    if (trustProxy) {
+      await trustedProxies.start() // resolve proxy hostnames before accepting requests
+      if (trustedProxies.onlyLoopback) {
+        logger.warn?.('[AFK Desk Server] Trust proxy is on, but only loopback is a trusted proxy. ' +
+          'A proxy on another host or container is ignored (every user would share its IP) until it is listed in AFKDESK_TRUSTED_PROXIES or --trusted-proxies.')
+      }
+      const unresolved = trustedProxies.unresolvedHosts()
+      if (unresolved.length) {
+        logger.warn?.(`[AFK Desk Server] Trusted proxy ${unresolved.join(', ')} has not resolved yet; its forwarded headers are ignored until it does.`)
+      }
+    }
+
     await new Promise((resolve, reject) => {
       const onError = (err) => {
         httpServer.removeListener('listening', onListening)
@@ -817,6 +841,7 @@ function createRemoteServer({
       timers.clearInterval?.(hourlyWarningTimer)
       hourlyWarningTimer = null
     }
+    trustedProxies.stop()
     for (const ws of allWsClients) {
       try { ws.close(1001, 'Server shutting down') } catch {}
       try { ws.terminate?.() } catch {}

@@ -13,6 +13,8 @@ function previewShare(link) {
   if (kind === 'profile') {
     const safe = share.profileData(data)
     if (typeof safe.host !== 'string' || !safe.host.trim()) throw new Error('Server address is required.')
+    // It reaches the proxy CONNECT line, where a line break would inject headers.
+    if (safe.host.trim().length > 255 || /[\x00-\x20\x7f]/.test(safe.host.trim())) throw new Error('Enter a valid server address.')
     if (safe.port !== undefined && (!Number.isInteger(Number(safe.port)) || Number(safe.port) < 1 || Number(safe.port) > 65535)) throw new Error('Invalid server port.')
     return { kind, data: safe, errors: [] }
   }
