@@ -76,6 +76,7 @@ For the complete desktop history from 0.1.0 onward, including source tags, insta
 
 ### Fixed
 
+- Docker: the arm64 image build no longer fails when the native RakNet compile fails. The build already fell back to the JavaScript RakNet, but the later `npm prune` reinstalled and rebuilt the removed package (and on a successful rebuild silently undid the fallback, so `AFKDESK_SKIP_RAKNET_NATIVE=1` had no effect).
 - Wall tiles fill properly, don't flicker between refreshes, explain the live-feed limit, and show rounded numbers.
 - The new buttons no longer overflow the collapsed sidebar; the tour only opens for new users; interface scale goes down to 50%.
 
