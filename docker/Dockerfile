@@ -43,13 +43,19 @@ if (usable) {
 if (!usable) {
   console.warn('Native RakNet unavailable; using the existing patched jsp-raknet fallback.');
   fs.rmSync('node_modules/raknet-native', { recursive: true, force: true });
+  // npm prune below restores packages missing from the lockfile tree; this marker
+  // tells it to remove RakNet again instead of rebuilding it.
+  fs.writeFileSync('/tmp/raknet-fallback', '');
 }
 if (fs.existsSync('node_modules/electron')) throw new Error('Electron must not be installed');
 NODE
 BUILD_NATIVE
 RUN <<'PRUNE'
 set -e
-npm prune --omit=dev --no-audit --no-fund
+# --ignore-scripts: prune reinstalls a removed raknet-native and would rebuild it,
+# failing the image whenever the native build already fell back above.
+npm prune --omit=dev --ignore-scripts --no-audit --no-fund
+if [ -f /tmp/raknet-fallback ]; then rm -rf node_modules/raknet-native /tmp/raknet-fallback; fi
 # Remove build-only native toolchains and non-runtime packages
 rm -rf node_modules/typescript node_modules/cmake-js
 # Remove native build intermediate files, source repositories, and non-Linux prebuilds
