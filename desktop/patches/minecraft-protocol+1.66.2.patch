@@ -1,0 +1,64 @@
+diff --git a/node_modules/minecraft-protocol/src/transforms/encryption.js b/node_modules/minecraft-protocol/src/transforms/encryption.js
+index 75383df..793cf80 100644
+--- a/node_modules/minecraft-protocol/src/transforms/encryption.js
++++ b/node_modules/minecraft-protocol/src/transforms/encryption.js
+@@ -13,9 +13,51 @@ function createDecipher (secret) {
+   if (crypto.getCiphers().includes('aes-128-cfb8')) {
+     return crypto.createDecipheriv('aes-128-cfb8', secret, secret)
+   }
++  // Electron (BoringSSL) has no AES-CFB8. Decrypting CFB8 only needs the AES block
++  // function applied to earlier ciphertext, which the receiver already has, so whole
++  // reads can go through native AES in one call instead of pure-JS aes-js (~17x faster).
++  if (crypto.getCiphers().includes('aes-128-ecb')) return new NativeCfb8Decipher(secret)
+   return new Decipher(secret)
+ }
+ 
++// AES-128-CFB8 decryption built on the native AES block primitive. ECB here is only the
++// raw block function used to derive the CFB8 keystream; no plaintext is ECB-encrypted.
++const CFB8_BATCH = 4096
++class NativeCfb8Decipher extends Transform {
++  constructor (secret) {
++    super()
++    this.block = crypto.createCipheriv('aes-128-ecb', secret, null)
++    this.block.setAutoPadding(false)
++    this.register = Buffer.from(secret) // the 16 ciphertext bytes before the next one (IV first)
++    this.window = Buffer.allocUnsafe(CFB8_BATCH + 16)
++    this.blocks = Buffer.allocUnsafe(CFB8_BATCH * 16)
++  }
++
++  decrypt (chunk) {
++    const out = Buffer.allocUnsafe(chunk.length)
++    const { window, blocks, register } = this
++    for (let off = 0; off < chunk.length; off += CFB8_BATCH) {
++      const n = Math.min(CFB8_BATCH, chunk.length - off)
++      // window = previous 16 ciphertext bytes followed by this slice; block i = window[i .. i+16)
++      register.copy(window, 0)
++      chunk.copy(window, 16, off, off + n)
++      for (let j = 0; j < 16; j++) for (let i = 0, b = j; i < n; i++, b += 16) blocks[b] = window[i + j]
++      const keystream = this.block.update(blocks.subarray(0, n * 16))
++      for (let i = 0, b = 0; i < n; i++, b += 16) out[off + i] = window[i + 16] ^ keystream[b]
++      window.copy(register, 0, n, n + 16)
++    }
++    return out
++  }
++
++  _transform (chunk, enc, cb) {
++    try {
++      cb(null, this.decrypt(chunk))
++    } catch (e) {
++      cb(e)
++    }
++  }
++}
++
+ class Cipher extends Transform {
+   constructor (secret) {
+     super()
+@@ -50,5 +92,6 @@ class Decipher extends Transform {
+ 
+ module.exports = {
+   createCipher,
+-  createDecipher
++  createDecipher,
++  NativeCfb8Decipher
+ }

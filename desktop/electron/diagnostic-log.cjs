@@ -1,20 +1,27 @@
 const fs = require('node:fs')
 const path = require('node:path')
+const { BufferedAppender } = require('./buffered-append.cjs')
 
 class DiagnosticLog {
-  constructor(userDataPath, { maxBytes = 2 * 1024 * 1024 } = {}) {
+  constructor(userDataPath, { maxBytes = 2 * 1024 * 1024, intervalMs, timers } = {}) {
     this.file = path.join(userDataPath, 'diagnostics', 'movement-diagnostics.jsonl')
     this.maxBytes = maxBytes
+    // Written once a second (and at shutdown/exit) instead of four blocking calls per event.
+    this.appender = new BufferedAppender({ maxBytes, intervalMs, timers, onFull: (file) => fs.writeFileSync(file, '', 'utf8') })
   }
 
   write(entry) {
     try {
-      fs.mkdirSync(path.dirname(this.file), { recursive: true })
-      if (fs.existsSync(this.file) && fs.statSync(this.file).size >= this.maxBytes) {
-        fs.writeFileSync(this.file, '', 'utf8')
-      }
-      fs.appendFileSync(this.file, `${JSON.stringify(redactDiagnostic(entry))}\n`, 'utf8')
+      this.appender.append(this.file, `${JSON.stringify(redactDiagnostic(entry))}\n`)
     } catch {}
+  }
+
+  flushSync() {
+    try { this.appender.flushSync() } catch {}
+  }
+
+  close() {
+    try { this.appender.close() } catch {}
   }
 }
 
