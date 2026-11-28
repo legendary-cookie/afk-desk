@@ -169,6 +169,8 @@ function normalizeSettings(input = {}) {
     updateCheckEnabled: input?.updateCheckEnabled !== false,
     notificationsEnabled: input?.notificationsEnabled === true,
     staggerStartupConnections: input?.staggerStartupConnections !== false,
+    // Closing the window leaves bots running, with a tray icon to reopen or quit. Opt-in.
+    runInBackground: input?.runInBackground === true,
     useLauncherPackCache: input?.useLauncherPackCache !== false,
     startupConnectionDelay: Math.max(1, Math.min(Number(input?.startupConnectionDelay) || 3, 300)),
     uiScale: Math.max(50, Math.min(Number(input?.uiScale) || 100, 125)),
