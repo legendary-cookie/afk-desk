@@ -42,10 +42,35 @@ function storageError(file, cause) {
 class AccountStore {
   constructor(userDataPath) {
     this.file = path.join(userDataPath, 'accounts.json')
+    this.cache = null // { key, accounts } for the file version last read or written
   }
 
+  // Parsed accounts, re-read only when the file changes on disk (one stat instead of a
+  // read and parse per call; every bot event looks its account up here).
+  _accounts() {
+    let stat
+    try {
+      stat = fs.statSync(this.file)
+    } catch (error) {
+      this.cache = null
+      return readStore(this.file, validAccounts, [])
+    }
+    const key = fileVersion(stat)
+    if (this.cache?.key !== key) {
+      const accounts = readStore(this.file, validAccounts, [])
+      this.cache = { key, accounts }
+    }
+    return this.cache.accounts
+  }
+
+  // Callers may change what they get back, so hand out copies.
   list() {
-    return readStore(this.file, validAccounts, [])
+    return structuredClone(this._accounts())
+  }
+
+  get(id) {
+    const account = this._accounts().find((item) => item.id === id)
+    return account ? structuredClone(account) : undefined
   }
 
   save(account) {
@@ -91,13 +116,20 @@ class AccountStore {
 
   write(accounts) {
     // Never turn a failed load into a destructive replacement, even for direct writes.
-    this.list()
+    // Read the disk itself here, not the cache: writes are rare and this is the safety net.
+    readStore(this.file, validAccounts, [])
     if (!validAccounts(accounts)) throw new TypeError('Accounts must have unique, non-empty string IDs')
     fs.mkdirSync(path.dirname(this.file), { recursive: true })
     const temporaryFile = `${this.file}.tmp`
     fs.writeFileSync(temporaryFile, JSON.stringify(accounts, null, 2), 'utf8')
     fs.renameSync(temporaryFile, this.file)
+    try { this.cache = { key: fileVersion(fs.statSync(this.file)), accounts: structuredClone(accounts) } } catch { this.cache = null }
   }
+}
+
+function fileVersion(stat) {
+  // ctime also changes on metadata changes such as permissions.
+  return `${stat.mtimeMs}:${stat.ctimeMs}:${stat.size}:${stat.ino}`
 }
 
 class SettingsStore {

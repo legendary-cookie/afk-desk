@@ -1,6 +1,7 @@
 const crypto = require('node:crypto')
 const fs = require('node:fs')
 const path = require('node:path')
+const { BufferedAppender } = require('./buffered-append.cjs')
 
 const MAX_EVENT_BYTES = 8 * 1024 * 1024
 const MAX_MACRO_STEPS = 1000
@@ -74,22 +75,33 @@ function normalizeCondition(input = {}) {
 }
 
 class PersistentEventStore {
-  constructor(userDataPath, { maxBytes = MAX_EVENT_BYTES } = {}) {
+  constructor(userDataPath, { maxBytes = MAX_EVENT_BYTES, intervalMs, timers } = {}) {
     this.directory = path.join(userDataPath, 'events')
     this.maxBytes = maxBytes
+    // Routine bot events are batched (one append per file per second); audit records are
+    // written immediately. Pending lines are flushed before any read, clear or shutdown.
+    this.profiles = new Map() // file -> profile id, for reporting background write failures
+    this.onError = null // (error, profileId) when a batched write fails
+    this.appender = new BufferedAppender({ maxBytes, intervalMs, timers, onFull: (file) => rotate(file, 0), onError: (error, file) => this.onError?.(error, this.profiles.get(file)) })
   }
 
   append(profileId, event) {
     // Microsoft device-code sign-in events are live-only; they must never reach persistent history.
     if (event?.type === 'login-code') return
     const file = this.fileFor(profileId)
-    fs.mkdirSync(this.directory, { recursive: true })
-    rotate(file, this.maxBytes)
-    fs.appendFileSync(file, `${JSON.stringify(redact({ ...event, profileId: String(profileId), at: Number(event?.at) || Date.now() }))}\n`, 'utf8')
+    this.profiles.set(file, String(profileId))
+    const line = `${JSON.stringify(redact({ ...event, profileId: String(profileId), at: Number(event?.at) || Date.now() }))}\n`
+    this.appender.append(file, line)
+    if (profileId === 'audit' || event?.type === 'audit' || event?.kind === 'audit') this.appender.flushFile(file)
   }
+
+  flushSync() { this.appender.flushSync() }
+
+  close() { this.appender.close() }
 
   list(profileId, { limit = 1000, kinds = [] } = {}) {
     const file = this.fileFor(profileId)
+    this.appender.flushFile(file)
     if (!fs.existsSync(file)) return []
     const allowed = new Set(Array.isArray(kinds) ? kinds.map(String) : [])
     return fs.readFileSync(file, 'utf8').split(/\r?\n/).filter(Boolean).slice(-Math.max(1, Math.min(Number(limit) || 1000, 5000))).flatMap((line) => {
@@ -102,6 +114,7 @@ class PersistentEventStore {
 
   clear(profileId) {
     const file = this.fileFor(profileId)
+    this.appender.forget(file)
     if (fs.existsSync(file)) fs.writeFileSync(file, '', 'utf8')
   }
 

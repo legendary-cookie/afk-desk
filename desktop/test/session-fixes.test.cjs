@@ -14,6 +14,8 @@ const { AccountStore } = require('../electron/store.cjs')
 
 const FAKE_CODE = 'ZXQ-FAKE-4821'
 
+const { BufferedAppender } = require('../electron/buffered-append.cjs')
+
 async function launch(t, accounts = []) {
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'afk-session-'))
   t.after(() => fs.rmSync(directory, { recursive: true, force: true }))
@@ -192,6 +194,7 @@ test('D4: a failing event store cannot break event delivery and warns once per c
   for (let index = 0; index < 3; index++) {
     assert.doesNotThrow(() => app.emitBotEvent('log', 'acct-one', { kind: 'chat', message: `m${index}`, at: index + 1 }))
   }
+  BufferedAppender.flushAll() // event history is written in batches
   const delivered = app.sent.filter((item) => item.payload.type === 'log')
   assert.equal(delivered.length, 3)
   const warnings = app.sent.filter((item) => item.payload.type === 'storage-warning')
@@ -206,6 +209,7 @@ test('D6: login-code events are delivered live but never persisted', async (t) =
   app.emitBotEvent('log', 'acct-one', { kind: 'chat', message: 'after', at: 5 })
   const live = app.sent.find((item) => item.payload.type === 'login-code')
   assert.equal(live.payload.payload.code, FAKE_CODE)
+  BufferedAppender.flushAll() // event history is written in batches
   const eventsDirectory = path.join(app.directory, 'events')
   const persisted = fs.readdirSync(eventsDirectory).map((file) => fs.readFileSync(path.join(eventsDirectory, file), 'utf8')).join('\n')
   assert.ok(persisted.includes('after'))
@@ -219,6 +223,7 @@ test('D6: device-code style keys are redacted from any persisted event', (t) => 
   const store = new PersistentEventStore(directory)
   store.append('p', { type: 'login-code', code: FAKE_CODE })
   store.append('p', { type: 'other', code: FAKE_CODE, user_code: FAKE_CODE, userCode: FAKE_CODE, device_code: FAKE_CODE, deviceCode: FAKE_CODE, nested: { code: FAKE_CODE }, keep: 'visible' })
+  store.flushSync()
   const raw = fs.readFileSync(store.fileFor('p'), 'utf8')
   assert.ok(!raw.includes(FAKE_CODE))
   assert.ok(!raw.includes('login-code'))

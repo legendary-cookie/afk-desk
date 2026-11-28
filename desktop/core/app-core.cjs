@@ -11,6 +11,7 @@ const { BotManager: DefaultBotManager, normalizeSkinUrl: defaultNormalizeSkinUrl
 const { BedrockBotManager: DefaultBedrockBotManager } = require('../electron/bedrock-bot-manager.cjs')
 const { MultiEditionBotManager: DefaultMultiEditionBotManager } = require('../electron/multi-edition-manager.cjs')
 const { DiagnosticLog } = require('../electron/diagnostic-log.cjs')
+const { botViewDistance, BASE_VIEW_DISTANCE } = require('../electron/view-distance.cjs')
 const { MacroLibraryStore, writeBackV1 } = require('../electron/macro/library-store.cjs')
 const macroModel = require('../electron/macro/model.cjs')
 const macroTriggers = require('../electron/macro/triggers.cjs')
@@ -102,6 +103,7 @@ class AppCore {
     this.settingsStore = new PovSettingsStore(userDataPath)
     this.diagnosticLog = new DiagnosticLog(userDataPath)
     this.eventStore = new PersistentEventStore(userDataPath)
+    this.eventStore.onError = (error, id) => this._eventStorageWarning(id, error)
     this.smartProxies = new SmartProxyManager()
     this.alerts = new AlertManager(({ title, body }) => {
       try {
@@ -117,6 +119,7 @@ class AppCore {
       // system app-data folder, NOT in AFK Desk's own userData folder.
       appDataPath: resolveSystemAppData(process.env, userDataPath),
       useLauncherPackCache: () => this.settingsStore.get().useLauncherPackCache,
+      viewDistance: () => { try { return botViewDistance(this.settingsStore.get()) } catch { return BASE_VIEW_DISTANCE } },
       emit: this.emitBotEvent.bind(this),
       diagnose: (entry) => {
         this.diagnosticLog.write(entry)
@@ -349,6 +352,7 @@ class AppCore {
       save: (input) => {
         const startWithWindows = input?.startWithWindows === true
         const settings = this.settingsStore.save(input)
+        try { this.botManager.setViewDistance?.(botViewDistance(settings)) } catch {}
         this.platform.setAutoLaunch?.(startWithWindows)
         const remoteAccess = this.platform.saveRemoteAccess
           ? this.platform.saveRemoteAccess(input?.remoteAccess)
@@ -488,13 +492,14 @@ class AppCore {
     try { await this.macroEngine?.shutdown() } catch {}
     try { await this.notifier?.flush?.() } catch {}
     try { this.eventStore.close?.() } catch {}
+    try { this.diagnosticLog.close?.() } catch {}
     this.started = false
   }
 
   emitBotEvent(type, id, payload = {}) {
     let account
     try {
-      account = this.store.list().find((a) => a.id === id)
+      account = this.store.get ? this.store.get(id) : this.store.list().find((a) => a.id === id)
       this.platform.clearStorageError?.()
     } catch (e) {
       this._storageError(e)
@@ -767,15 +772,20 @@ class AppCore {
     try {
       this.eventStore.append(id, { type, ...payload })
     } catch (error) {
-      try {
-        const code = String(error?.code || 'UNKNOWN').slice(0, 32)
-        const now = this.now()
-        const last = this.eventStorageWarnings.get(code)
-        if (last !== undefined && now - last < 60_000) return
-        this.eventStorageWarnings.set(code, now)
-        this._sendUi('bot:event', { type: 'storage-warning', id, payload: { code, message: 'Event history could not be saved.', at: now } })
-      } catch {}
+      this._eventStorageWarning(id, error)
     }
+  }
+
+  // Also called for failures of batched writes, which surface after append() returned.
+  _eventStorageWarning(id, error) {
+    try {
+      const code = String(error?.code || 'UNKNOWN').slice(0, 32)
+      const now = this.now()
+      const last = this.eventStorageWarnings.get(code)
+      if (last !== undefined && now - last < 60_000) return
+      this.eventStorageWarnings.set(code, now)
+      this._sendUi('bot:event', { type: 'storage-warning', id, payload: { code, message: 'Event history could not be saved.', at: now } })
+    } catch {}
   }
 
   _saveEventAccount(account) {

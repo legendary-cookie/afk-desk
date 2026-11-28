@@ -29,6 +29,7 @@ const { Vec3 } = require('vec3')
 const { pathfinder, Movements, goals } = require('mineflayer-pathfinder')
 const { normalizeVersionSelection } = require('./version-support.cjs')
 const { moddedBotOptions, installModdedCompatibility, installCustomChannels, normalizeModdedProfile } = require('./modded-compatibility.cjs')
+const { BASE_VIEW_DISTANCE } = require('./view-distance.cjs')
 
 const CHEST_NAMES = new Set(['chest', 'trapped_chest', 'barrel'])
 const ARMOR_SLOT_TYPES = new Map([[5, 'helmet'], [6, 'chestplate'], [7, 'leggings'], [8, 'boots'], [45, 'off-hand']])
@@ -72,7 +73,8 @@ class BotManager {
     resourcePackLoader,
     appDataPath = resolveSystemAppData(process.env, path.dirname(profilesPath)),
     userProfile = require('node:os').homedir(),
-    useLauncherPackCache = () => true
+    useLauncherPackCache = () => true,
+    viewDistance = () => BASE_VIEW_DISTANCE
   }) {
     this.profilesPath = profilesPath
     this.emit = emit
@@ -85,6 +87,7 @@ class BotManager {
     this.clearAntiAfkTimer = clearAntiAfkTimer
     this.random = random
     this.diagnose = diagnose
+    this.viewDistance = typeof viewDistance === 'function' ? viewDistance : () => BASE_VIEW_DISTANCE
     this.useLauncherPackCache = typeof useLauncherPackCache === 'function' ? useLauncherPackCache : () => useLauncherPackCache !== false
     this.resourcePackLoader = resourcePackLoader || new ResourcePackLoader({ cacheDir: path.join(path.dirname(profilesPath), 'resource-packs'), externalCacheDirs: discoverLauncherPackDirs({ appData: appDataPath, userProfile }) })
     this.sessions = new Map()
@@ -125,6 +128,7 @@ class BotManager {
       connect: createProxyConnect(account.proxy, { host: account.host, port: Number(account.port) || 25565 }),
       hideErrors: true,
       checkTimeoutInterval: 45_000,
+      viewDistance: this.viewDistance(),
       onMsaCode: (code) => this.emit('login-code', account.id, normalizeLoginCode(code)),
       ...moddedBotOptions(account, modLog)
     })
@@ -486,6 +490,15 @@ class BotManager {
   // session is never dropped: a changed destination applies to the next connect, and
   // disabling auto-reconnect cancels any pending retry (a live session just stops
   // retrying once it ends). Returns false when the id has no reconnect state.
+  // Applies a new view distance to bots already online (settings changed).
+  setViewDistance(chunks) {
+    for (const session of this.sessions.values()) {
+      const bot = session.bot
+      if (!bot?.entity || typeof bot.setSettings !== 'function' || bot.settings?.viewDistance === chunks) continue
+      try { bot.setSettings({ viewDistance: chunks }) } catch {}
+    }
+  }
+
   updateAccountConfig(account) {
     validateProfileId(account?.id)
     const state = this.reconnects.get(account.id)

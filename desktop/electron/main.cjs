@@ -6,6 +6,9 @@ const fs = require('node:fs')
 const os = require('node:os')
 const smokeTest = process.argv.includes('--smoke-test')
 if (smokeTest) app.setPath('userData', fs.mkdtempSync(path.join(os.tmpdir(), 'afkdesk-release-smoke-')))
+// Separate data folder (profiling, testing, portable use). Windows resolves the
+// default via the known-folder API, so setting APPDATA does not isolate the app.
+else if (process.env.AFKDESK_USER_DATA) app.setPath('userData', path.resolve(process.env.AFKDESK_USER_DATA))
 const { pathToFileURL } = require('node:url')
 const { AppCore } = require('../core/app-core.cjs')
 const { createElectronSecretBox } = require('../core/secrets.cjs')

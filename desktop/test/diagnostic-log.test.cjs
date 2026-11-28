@@ -11,6 +11,7 @@ test('movement diagnostics are bounded and redact credentials', () => {
   log.write({ event: 'movement', username: 'private@example.com', message: 'private@example.com', position: { x: 1, y: 2, z: 3 } })
   log.write({ event: 'movement', message: 'safe', padding: 'x'.repeat(200) })
   log.write({ event: 'latest', message: 'still safe' })
+  log.flushSync()
 
   const contents = fs.readFileSync(log.file, 'utf8')
   assert.doesNotMatch(contents, /private@example\.com/)

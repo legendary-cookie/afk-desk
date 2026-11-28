@@ -183,3 +183,39 @@ test('overview migration retains module selections and persists modes for each s
   store.save({ id: 'rejoin', serverChangeMessage: '/server towny', serverChangeKickPattern: 'backend unavailable' })
   assert.deepEqual(store.list(), [{ id: 'rejoin', serverChangeMessage: '/server towny', serverChangeKickPattern: 'backend unavailable' }])
  })
+
+test('AccountStore cache picks up outside edits, never serves a corrupt file and hands out copies', () => {
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'afkdesk-store-cache-'))
+  try {
+    const store = new AccountStore(directory)
+    store.save({ id: 'a', host: 'one.example' })
+    const first = store.list()
+    first[0].host = 'mutated'
+    assert.equal(store.get('a').host, 'one.example', 'returned objects are copies')
+    // An edit made outside the app (different size) is seen on the next read.
+    fs.writeFileSync(store.file, JSON.stringify([{ id: 'a', host: 'edited-outside.example' }]))
+    assert.equal(store.get('a').host, 'edited-outside.example')
+    fs.writeFileSync(store.file, '{broken')
+    assert.throws(() => store.list(), /Cannot safely read/)
+    assert.throws(() => store.get('a'), /Cannot safely read/)
+  } finally {
+    fs.rmSync(directory, { recursive: true, force: true })
+  }
+})
+
+test('AccountStore never overwrites a corrupted file, even one it had cached', () => {
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'afkdesk-store-guard-'))
+  try {
+    const store = new AccountStore(directory)
+    store.save({ id: 'a', host: 'one.example' })
+    store.list()
+    const original = fs.readFileSync(store.file, 'utf8')
+    const { mtime, atime } = fs.statSync(store.file)
+    fs.writeFileSync(store.file, '{' + 'x'.repeat(original.length - 1)) // same size, corrupt
+    fs.utimesSync(store.file, atime, mtime) // and the old modification time
+    assert.throws(() => store.save({ id: 'b' }), /Cannot safely read/)
+    assert.ok(fs.readFileSync(store.file, 'utf8').startsWith('{x'), 'corrupt file left for the user to repair')
+  } finally {
+    fs.rmSync(directory, { recursive: true, force: true })
+  }
+})
