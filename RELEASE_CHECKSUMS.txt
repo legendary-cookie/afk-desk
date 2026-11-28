@@ -80,3 +80,4 @@ e94070ebc2f3d174df01f9e55bfd257b6349335bc565c89112300247ffae2cb3  AFK-Desk-Andro
 # Desktop and Android 0.11.0-beta.6
 
 641d2003a3276b4f358be9c80e9121092c5d255beaa8ff54760b01719d1a8558  AFK-Desk-Setup-0.11.0-beta.6.exe
+72f36cad94002fdbece289f6e9193e1c9d4a8df2a1c31449a8590715c8459b90  AFK-Desk-Android-0.11.0-beta.6.apk
