@@ -2,7 +2,7 @@
 
 For the complete desktop history from 0.1.0 onward, including source tags, installers, and comparisons, see [HISTORY.md](HISTORY.md).
 
-## Unreleased
+## Desktop and Android 0.11.0-beta.6 — 2026-11-29
 
 ### Security
 
@@ -17,7 +17,13 @@ For the complete desktop history from 0.1.0 onward, including source tags, insta
 
 ### Added
 
+- Desktop: Settings → "Keep accounts online when the window is closed" (off by default). Closing the window frees its memory (about 95 MB measured) while accounts stay online; reopen or quit from the tray icon. A second launch now opens the running copy instead of logging the same accounts in again.
 - Desktop: end-to-end tests (`npm run test:e2e`) that drive the real app with Playwright: startup on an empty profile, saving the background setting across a restart, and closing the window with background mode on and off. Every launch is isolated in a temporary data folder, and the run fails if the real accounts file changes.
+
+### Changed
+
+- Desktop: lower CPU and RAM per account. Decrypting Java server traffic is about 17 times cheaper (native AES instead of a JavaScript fallback), each bot event costs about 65 µs of main-thread time instead of 1.2 ms, and bots request 6 chunks instead of 12 (or the 3D view distance when higher), which cut RAM for five bots from 104.5 MB to 39 MB in measurements. The server still decides simulation distance, so farms are unaffected. Details in [docs/performance.md](docs/performance.md).
+- Android: a new chat line re-renders only its own row instead of the whole console (about 2.5 ms instead of 24–50 ms per message with 500 lines).
 
 ### Fixed
 
