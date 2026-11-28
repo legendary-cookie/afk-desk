@@ -82,7 +82,13 @@ test('identity updates preserve the Microsoft login principal on the next connec
 
 test('pending hydration never replaces saved accounts with the initial empty state', async () => {
   let finishLoad!: (raw: string) => void;
-  (AsyncStorage.getItem as jest.Mock).mockImplementationOnce(() => new Promise(resolve => { finishLoad = resolve; }));
+  // Hold only the accounts read; other keys (e.g. streamer mode) are also read on mount.
+  const realGetItem = (AsyncStorage.getItem as jest.Mock).getMockImplementation()!;
+  let held = false;
+  (AsyncStorage.getItem as jest.Mock).mockImplementation((...args: unknown[]) => {
+    if (args[0] === key && !held) { held = true; return new Promise(resolve => { finishLoad = resolve; }); }
+    return (realGetItem as (...a: unknown[]) => unknown)(...args);
+  });
   (AsyncStorage.setItem as jest.Mock).mockClear();
   await mount();
   expect(AsyncStorage.setItem).not.toHaveBeenCalled();
