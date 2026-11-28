@@ -2,6 +2,14 @@
 
 For the complete desktop history from 0.1.0 onward, including source tags, installers, and comparisons, see [HISTORY.md](HISTORY.md).
 
+## Unreleased
+
+### Security
+
+- Android: shell-quote (pulled in by the React Native CLI and devtools) updated from 1.10.0 to 1.12.0 in the lockfile to clear a critical advisory. Development tooling only; no app code changed.
+- Desktop: non-breaking lockfile updates for @xmldom/xmldom, fast-uri, js-yaml and undici (all in the electron-builder build toolchain) clear the four high advisories. Nothing in the shipped production dependency tree changed.
+- Desktop: `npm audit fix` updated the electron-builder build toolchain (electron-builder 26.15.7 to 26.18.1, xmldom, fast-uri, js-yaml, undici and others). Build-time packages only; nothing that ships in the app changed.
+
 ## Desktop and Android 0.11.0-beta.5 — 2026-11-06
 
 ### Fixed
