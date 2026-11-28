@@ -97,6 +97,14 @@ function engineCommand<T = void>(command: Record<string, unknown>): Promise<T> {
   });
 }
 
+// One console line. Memoized so a new message re-renders only the new row, not all 500;
+// rows re-render when streamer mode or the account list (used for masking) changes.
+const LogRow = React.memo(function LogRow({item, streamerMode, accounts, onChatClick}: {item: Log; streamerMode: boolean; accounts: Account[]; onChatClick: (click?: ChatClick) => void}) {
+  return <View style={styles.logLine}><Text style={styles.time}>{new Date(item.at).toLocaleTimeString([], {hour: '2-digit', minute: '2-digit'})}</Text>
+    <Text style={[styles.logText, item.kind === 'error' && styles.error, item.kind === 'sent' && styles.sent]}>{!streamerMode && item.segments?.length ? item.segments.map((segment, i) => <Text key={i} accessibilityRole={segment.click ? 'link' : undefined} onPress={segment.click ? () => onChatClick(segment.click) : undefined} onLongPress={segment.click ? () => Share.share({message: segment.click!.value}) : undefined} style={{color: segment.color, fontWeight: segment.bold ? '800' : undefined, fontStyle: segment.italic ? 'italic' : undefined, textDecorationLine: segment.click || segment.underlined ? 'underline' : segment.strikethrough ? 'line-through' : undefined}}>{segment.text}</Text>) : maskNames(item.message, accounts, streamerMode) as string}</Text>
+  </View>;
+});
+
 function App(): React.JSX.Element {
   const [accounts, setAccounts] = useState<Account[]>([]);
   const [accountsLoaded, setAccountsLoaded] = useState(false);
@@ -296,6 +304,8 @@ function App(): React.JSX.Element {
       Alert.alert('Auto-deposit update failed', error.message);
     }
   };
+  const chatClickRef = useRef<(click?: ChatClick) => void>(() => {});
+  const onChatClick = useCallback((click?: ChatClick) => chatClickRef.current(click), []);
   const activateChatClick = async (click?: ChatClick) => {
     if (!selected || !click?.value) return;
     if (click.action === 'suggest_command') {
@@ -313,6 +323,7 @@ function App(): React.JSX.Element {
     }
     await Share.share({message: click.value});
   };
+  chatClickRef.current = activateChatClick;
   const dropItem = (item: Item) => {
     if (!selected) return;
     Alert.alert('Drop this stack?', `${item.count} × ${item.displayName} will be dropped on the ground.`, [
@@ -370,9 +381,8 @@ function App(): React.JSX.Element {
             const distance = nativeEvent.contentSize.height - nativeEvent.layoutMeasurement.height - nativeEvent.contentOffset.y;
             setFollowLatest(distance < 32);
           }} scrollEventThrottle={80}>
-          {session?.logs.length ? session.logs.map(item => <View key={item.id} style={styles.logLine}><Text style={styles.time}>{new Date(item.at).toLocaleTimeString([], {hour: '2-digit', minute: '2-digit'})}</Text>
-            <Text style={[styles.logText, item.kind === 'error' && styles.error, item.kind === 'sent' && styles.sent]}>{!streamerMode && item.segments?.length ? item.segments.map((segment, i) => <Text key={i} accessibilityRole={segment.click ? 'link' : undefined} onPress={segment.click ? () => activateChatClick(segment.click) : undefined} onLongPress={segment.click ? () => Share.share({message: segment.click!.value}) : undefined} style={{color: segment.color, fontWeight: segment.bold ? '800' : undefined, fontStyle: segment.italic ? 'italic' : undefined, textDecorationLine: segment.click || segment.underlined ? 'underline' : segment.strikethrough ? 'line-through' : undefined}}>{segment.text}</Text>) : mask(item.message)}</Text>
-          </View>) : <Text style={styles.emptyLog}>Messages will appear here.</Text>}
+          {/* A plain ScrollView on purpose: follow-latest broke inside the page ScrollView with a FlatList (19f72e6). Rows are memoized instead. */}
+          {session?.logs.length ? session.logs.map(item => <LogRow key={item.id} item={item} streamerMode={streamerMode} accounts={accounts} onChatClick={onChatClick} />) : <Text style={styles.emptyLog}>Messages will appear here.</Text>}
         </ScrollView>
         {chatSuggestions.length > 0 && <ScrollView horizontal keyboardShouldPersistTaps="handled" contentContainerStyle={styles.chatSuggestions}>{chatSuggestions.map((suggestion, index) => <Pressable key={`${suggestion.value}-${index}`} style={styles.chatSuggestion} onPress={() => {setChat(suggestion.value); setChatSuggestions([]);}}><Text numberOfLines={1} style={styles.chatSuggestionText}>{suggestion.label || suggestion.value}</Text>{Boolean(suggestion.tooltip) && <Text numberOfLines={1} style={styles.muted}>{suggestion.tooltip}</Text>}</Pressable>)}</ScrollView>}
         {recentOpen && <ScrollView style={{maxHeight: 150}} keyboardShouldPersistTaps="handled">{(recent[selected.id] || []).length ? (recent[selected.id] || []).map(message => <Pressable key={message} style={styles.chatSuggestion} onPress={() => { setChat(message); setRecentOpen(false); }}><Text numberOfLines={1} style={styles.chatSuggestionText}>{mask(message)}</Text></Pressable>) : <Text style={styles.emptyLog}>No recent messages.</Text>}</ScrollView>}
