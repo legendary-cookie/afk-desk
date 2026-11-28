@@ -3052,7 +3052,8 @@ function appendLogMessage(container, entry) {
     if (segment.italic) part.classList.add('chat-italic')
     if (segment.underlined) part.classList.add('chat-underlined')
     if (segment.strikethrough) part.classList.add('chat-strikethrough')
-    if (segment.hover) part.title = segment.hover
+    const title = chatClickTitle(segment)
+    if (title) part.title = title
     if (segment.click) {
       part.classList.add('clickable-chat')
       part.tabIndex = 0
@@ -3064,6 +3065,19 @@ function appendLogMessage(container, entry) {
     }
     container.append(part)
   }
+}
+
+// Chat clicks come from the server. Show what a click does (the hover text alone can
+// say anything), and confirm before sending a command as the account.
+function chatClickTitle(segment) {
+  const value = String(segment?.click?.value || '').slice(0, 2048)
+  const action = segment?.click?.action
+  const does = !value ? ''
+    : action === 'run_command' ? `Runs: ${value}`
+      : action === 'suggest_command' ? `Fills in: ${value}`
+        : action === 'open_url' ? `Link: ${value}`
+          : ''
+  return [segment?.hover, does].filter(Boolean).join('\n')
 }
 
 async function activateChatClick(click, event = {}) {
@@ -3078,6 +3092,7 @@ async function activateChatClick(click, event = {}) {
     return
   }
   if (action === 'run_command') {
+    if (!confirm(`Run this command from the chat message?\n\n${value}`)) return
     await sendChatMessage(value)
     return
   }

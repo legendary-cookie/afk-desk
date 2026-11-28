@@ -23,6 +23,7 @@ function parseArgs(argv = process.argv.slice(2), env = process.env) {
     ? env.AFKDESK_ALLOWED_HOSTS.split(',').map((s) => s.trim()).filter(Boolean)
     : []
   let trustProxy = /^(?:1|true|yes)$/i.test(String(env.AFKDESK_TRUST_PROXY || ''))
+  let trustedProxies = env.AFKDESK_TRUSTED_PROXIES || ''
   let iUnderstandPlainHttp = false
   let passwordStdin = false
   let setupToken = /^(?:1|true|yes)$/i.test(String(env.AFKDESK_SETUP_TOKEN || ''))
@@ -50,6 +51,10 @@ function parseArgs(argv = process.argv.slice(2), env = process.env) {
       allowedHosts = flag.slice('--allowed-hosts='.length).split(',').map((s) => s.trim()).filter(Boolean)
     } else if (flag === '--trust-proxy') {
       trustProxy = true
+    } else if (flag === '--trusted-proxies' && args[i + 1] !== undefined) {
+      trustedProxies = args[++i]
+    } else if (flag.startsWith('--trusted-proxies=')) {
+      trustedProxies = flag.slice('--trusted-proxies='.length)
     } else if (flag === '--i-understand-plain-http') {
       iUnderstandPlainHttp = true
     } else if (flag === '--password-stdin') {
@@ -71,6 +76,7 @@ function parseArgs(argv = process.argv.slice(2), env = process.env) {
     port,
     allowedHosts,
     trustProxy,
+    trustedProxies,
     iUnderstandPlainHttp,
     passwordStdin,
     setupToken,
@@ -146,6 +152,7 @@ async function startHeadlessServer({
   port = 8787,
   allowedHosts = [],
   trustProxy = false,
+  trustedProxies,
   iUnderstandPlainHttp = false,
   setupToken = false,
   core: injectedCore,
@@ -191,6 +198,7 @@ async function startHeadlessServer({
     port,
     allowedHosts,
     trustProxy,
+    trustedProxies,
     iUnderstandPlainHttp,
     enableSetupToken: setupToken,
     logger
@@ -257,7 +265,7 @@ async function runCli(argv = process.argv.slice(2), io = {}) {
     stdout.write(
       'Usage:\n' +
       '  afk-desk-server init [--data <dir>] [--password-stdin]\n' +
-      '  afk-desk-server [start] [--data <dir>] [--bind <ip>] [--port <port>] [--allowed-hosts <hosts>] [--trust-proxy] [--i-understand-plain-http] [--setup-token]\n'
+      '  afk-desk-server [start] [--data <dir>] [--bind <ip>] [--port <port>] [--allowed-hosts <hosts>] [--trust-proxy] [--trusted-proxies <ips,cidrs,hosts>] [--i-understand-plain-http] [--setup-token]\n'
     )
     return { exitCode: 0 }
   }

@@ -9,6 +9,11 @@ For the complete desktop history from 0.1.0 onward, including source tags, insta
 - Android: shell-quote (pulled in by the React Native CLI and devtools) updated from 1.10.0 to 1.12.0 in the lockfile to clear a critical advisory. Development tooling only; no app code changed.
 - Desktop: non-breaking lockfile updates for @xmldom/xmldom, fast-uri, js-yaml and undici (all in the electron-builder build toolchain) clear the four high advisories. Nothing in the shipped production dependency tree changed.
 - Desktop: `npm audit fix` updated the electron-builder build toolchain (electron-builder 26.15.7 to 26.18.1, xmldom, fast-uri, js-yaml, undici and others). Build-time packages only; nothing that ships in the app changed.
+- Web server: with trust proxy on, `X-Forwarded-For` and `X-Forwarded-Proto` are now believed only from trusted proxies (loopback, plus `AFKDESK_TRUSTED_PROXIES` / `--trusted-proxies`: IPs, CIDR ranges or hostnames). Before, a client that could reach the port directly could fake a new IP on every login attempt and get around the lockout. The Caddy Compose file trusts the `caddy` service.
+- Microsoft sign-in tokens are now stored encrypted (Windows credential protection on desktop, the server key on the headless server) in owner-only files. Existing sign-ins are moved over on first use, so nobody has to sign in again.
+- Chat: a server command behind a chat message runs only after you confirm the exact command, and the tooltip shows what a click does. On Android, chat commands and links ask first and show the command or full address.
+- Desktop: replacing the remote admin password, opening the remote console to other devices, or turning on trust proxy now needs confirmation in a system dialog.
+- Server addresses containing spaces, line breaks or control characters are rejected (they could add headers to an HTTP proxy request, for example from a share link).
 
 ### Added
 

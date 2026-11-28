@@ -15,6 +15,7 @@ const { createElectronSecretBox } = require('../core/secrets.cjs')
 const { AuthManager } = require('../server/auth.cjs')
 const { createRemoteServer, detectNetworkInterfaces } = require('../server/http-server.cjs')
 const { registerTrustedHandler, restrictWindow, isMicrosoftLoginUrl } = require('./ipc-security.cjs')
+const { riskyRemoteAccessChanges, confirmRemoteAccessChange } = require('./remote-access-guard.cjs')
 const { sendToWindow } = require('./window-events.cjs')
 const { IPC: MACRO_IPC } = require('./macro/contract.cjs')
 const { BotManager, normalizeSkinUrl } = require('./bot-manager.cjs')
@@ -168,6 +169,12 @@ app.whenReady().then(async () => {
       if (input.tokenId) auth.revokeToken(String(input.tokenId))
       return getRemoteAccessStatus()
     }
+    if (input.action !== undefined) throw new Error('Unknown remote access action.')
+    // Confirm in a native dialog before replacing the admin password or exposing the
+    // console, so page code alone can never do either.
+    confirmRemoteAccessChange(
+      riskyRemoteAccessChanges(input, auth.getRemoteConfig(), { hasAdmin: auth.hasAdmin() }),
+      options => (mainWindow && !mainWindow.isDestroyed?.() ? dialog.showMessageBoxSync(mainWindow, options) : dialog.showMessageBoxSync(options)))
     if (typeof input.adminPassword === 'string' && input.adminPassword.length > 0) {
       auth.setAdminPasswordSync(input.adminPassword)
     }

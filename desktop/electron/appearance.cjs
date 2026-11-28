@@ -1,6 +1,7 @@
 'use strict'
 const { Authflow, Titles } = require('prismarine-auth')
 const { profilePath } = require('./profile-path.cjs')
+const { tokenCache } = require('../core/token-cache.cjs')
 
 function normalizeChange(input) {
   const skin = input?.skin
@@ -24,8 +25,8 @@ function normalizeChange(input) {
   return { skin: normalizedSkin, cape: cape || null }
 }
 
-async function changeAccount(account, change, { profilesPath, fetch = globalThis.fetch, getToken } = {}) {
-  const token = getToken ? await getToken(account) : (await new Authflow(account.username, profilePath(profilesPath, account.identityId || account.id), { flow: 'live', authTitle: Titles.MinecraftNintendoSwitch, deviceType: 'Nintendo' }, () => { throw new Error('Sign in to this account before changing its appearance.') }).getMinecraftJavaToken()).token
+async function changeAccount(account, change, { profilesPath, secretBox, fetch = globalThis.fetch, getToken } = {}) {
+  const token = getToken ? await getToken(account) : (await new Authflow(account.username, tokenCache(profilePath(profilesPath, account.identityId || account.id), secretBox), { flow: 'live', authTitle: Titles.MinecraftNintendoSwitch, deviceType: 'Nintendo' }, () => { throw new Error('Sign in to this account before changing its appearance.') }).getMinecraftJavaToken()).token
   const outcomes = []
   for (const kind of ['skin', 'cape']) {
     if (!change[kind]) continue
