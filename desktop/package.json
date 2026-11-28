@@ -16,7 +16,8 @@
     "server": "node server/cli.cjs",
     "test": "node --test",
     "dist": "electron-builder --win nsis",
-    "postinstall": "patch-package"
+    "postinstall": "patch-package",
+    "test:e2e": "node --test --test-concurrency=1 e2e/*.e2e.cjs"
   },
   "dependencies": {
     "adm-zip": "^0.6.1",
@@ -47,7 +48,8 @@
   "devDependencies": {
     "electron": "^43.8.3",
     "electron-builder": "^26.0.12",
-    "patch-package": "8.0.1"
+    "patch-package": "8.0.1",
+    "playwright": "^1.56.1"
   },
   "build": {
     "appId": "dev.afkdesk.app",
