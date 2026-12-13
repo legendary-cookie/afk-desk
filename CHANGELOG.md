@@ -2,6 +2,12 @@
 
 For the complete desktop history from 0.1.0 onward, including source tags, installers, and comparisons, see [HISTORY.md](HISTORY.md).
 
+## Unreleased
+
+### Added
+
+- Desktop: macOS source build support (`npm run dist:mac` for Apple silicon/Intel DMG and ZIP targets, `desktop/assets/afk-desk.icns`), OS-agnostic credential-storage and sign-in startup UI wording, macOS `window-all-closed`/`activate` lifecycle handling with an 18×18 menu-bar tray icon in background mode, and macOS CI verification (tests, packaging, and `--smoke-test`).
+
 ## Desktop and Android 0.11.0-beta.6 — 2026-11-29
 
 ### Security

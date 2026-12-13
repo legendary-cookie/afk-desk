@@ -3,8 +3,8 @@
 // them as plain JSON with default permissions, so anyone who can read the data folder
 // (another local user, a copied volume or backup) gets reusable refresh tokens.
 //
-// This cache encrypts each file with the app's secret box (Windows credential
-// protection on desktop, AES-256-GCM with the server's key otherwise). Files are
+// This cache encrypts each file with the app's secret box (OS-backed secure storage
+// on desktop, AES-256-GCM with the server's key otherwise). Files are
 // owner-only either way. A plain file left by an older version is read once,
 // re-saved encrypted and removed, so existing sign-ins keep working.
 const crypto = require('node:crypto')

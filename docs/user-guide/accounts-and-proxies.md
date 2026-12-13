@@ -20,7 +20,7 @@ Each Java Edition profile can connect directly or route its Minecraft TCP connec
 3. For a manual proxy, enable **Use a proxy for this account** and configure:
    - **Proxy type**: `SOCKS5` (default port `1080`) or `HTTP CONNECT` (default port `8080`).
    - **Proxy host** and **Proxy port**.
-   - **Username** and **Password** (optional): When saved, the proxy password is encrypted on disk using Electron `safeStorage` (backed by Windows Data Protection API) and is never read back into the UI.
+   - **Username** and **Password** (optional): When saved, the proxy password is encrypted on disk using Electron `safeStorage` (backed by Windows Data Protection API on Windows or Keychain on macOS) and is never read back into the UI.
 4. Click **Save account**.
 
 ### Using the Smart Proxy Pool
@@ -35,11 +35,11 @@ If you have several proxies and want AFK Desk to distribute sessions and avoid f
 
 ## Startup connections
 
-You can connect accounts automatically when AFK Desk opens or when Windows signs in:
+You can connect accounts automatically when AFK Desk opens or when you sign in:
 
 1. In the account editor (**Edit**), enable **Connect when AFK Desk starts** and click **Save account**.
 2. Open **Settings** from the left sidebar to configure global startup behavior:
-   - **Start AFK Desk when Windows signs in**: Launches AFK Desk automatically at Windows login.
+   - **Start AFK Desk when I sign in**: Launches AFK Desk automatically at desktop sign-in.
    - **Stagger startup account logins**: Enabled by default. Connects startup accounts one at a time using **Delay between accounts (seconds)** (default `3` seconds) to avoid network and authentication spikes.
 
 ![Application settings dialog](../images/settings-dialog.png)

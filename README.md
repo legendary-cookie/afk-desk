@@ -5,7 +5,7 @@
 <h1 align="center">AFK Desk</h1>
 
 <p align="center">
-  A free, local-first Minecraft AFK client for Windows and Android — keep your own accounts online, manage inventory and auto-deposit, and run anti-AFK actions without running the full game.
+  A free, local-first Minecraft AFK client for Windows and Android, with a macOS desktop build available from source — keep your own accounts online, manage inventory and auto-deposit, and run anti-AFK actions without running the full game.
 </p>
 
 <p align="center">
@@ -25,6 +25,7 @@
 | Platform / Channel | Version | Download | Notes |
 | --- | --- | --- | --- |
 | **Windows (Recommended Beta)** | `0.11.0-beta.6` | [AFK-Desk-Setup-0.11.0-beta.6.exe](https://github.com/legendary-cookie/afk-desk/releases/download/v0.11.0-beta.6/AFK-Desk-Setup-0.11.0-beta.6.exe) · [Release page](https://github.com/legendary-cookie/afk-desk/releases/tag/v0.11.0-beta.6) | Recommended. Encrypted sign-in tokens and other security fixes, lower CPU and RAM per account, and keep accounts online with the window closed (tray). Includes everything in 0.11.0-beta.4 and 0.11.0-beta.5. |
+| **macOS (Build from source)** | `main` (unreleased) | [Build instructions](desktop/README.md#build-the-macos-app) | Electron desktop app for Apple silicon and Intel Macs. Requires macOS, Node.js, and Xcode Command Line Tools. |
 | **Android (Recommended Beta)** | `0.11.0-beta.6` | [AFK-Desk-Android-0.11.0-beta.6.apk](https://github.com/legendary-cookie/afk-desk/releases/download/v0.11.0-beta.6/AFK-Desk-Android-0.11.0-beta.6.apk) · [Release page](https://github.com/legendary-cookie/afk-desk/releases/tag/v0.11.0-beta.6) | Recommended. Installs over earlier 0.11 betas and 0.9.2 and keeps your data (same signing key). Asks before running chat commands or opening links, and a faster console. Android 7.0+. |
 | **Windows (Previous Stable)** | `0.9.2` | [AFK-Desk-Setup-0.9.2.exe](https://github.com/legendary-cookie/afk-desk/releases/download/v0.9.2/AFK-Desk-Setup-0.9.2.exe) · [Release page](https://github.com/legendary-cookie/afk-desk/releases/tag/v0.9.2) | Previous stable Windows installer. |
 | **Android (Previous Stable)** | `0.9.2` | [AFK-Desk-Android-0.9.2.apk](https://github.com/legendary-cookie/afk-desk/releases/download/v0.9.2/AFK-Desk-Android-0.9.2.apk) · [Release page](https://github.com/legendary-cookie/afk-desk/releases/tag/v0.9.2) | Previous stable on-device client (Android 7.0+). |
@@ -39,7 +40,7 @@ All releases and source archives are listed on the [GitHub Releases page](https:
 - **Device-code sign-in**: Authenticate via Microsoft's official OAuth device-code flow (`https://microsoft.com/link`) or an isolated in-app sign-in window with no shared browser cookies.
 - **Automatic profile discovery**: Resolves each account's Minecraft username (IGN), UUID, and official player-head avatar automatically on login.
 - **Per-account proxies**: Route Java Edition connections through `SOCKS5` or `HTTP CONNECT` proxies, or share proxies across profiles with the health-checked **Smart Proxy Pool** (Windows beta).
-- **Staggered startup logins**: Optionally launch AFK Desk with Windows and stagger startup connections across accounts by a configurable delay.
+- **Staggered startup logins**: Optionally launch AFK Desk when you sign in and stagger startup connections across accounts by a configurable delay.
 
 ### AFK & Automation
 - **Customizable anti-AFK**: Combine Jump, Look around, Sneak, Swing arm, and bounded Short walk with randomized min/max intervals, action durations, and look angles.
@@ -56,7 +57,7 @@ All releases and source archives are listed on the [GitHub Releases page](https:
 ![Inventory panel with item tooltip and slot locks](docs/images/inventory-panel.png)
 
 ### POV & Menus
-- **Lightweight Bot POV (Windows 0.10.0-beta.9 and later)**: On-demand perspective (3D voxel) and top-down map views of loaded chunks with HUD, `WASD` + mouse-look pointer lock, and coordinate actions (`Look`, `Walk`, `Use block`, `Dig`, `Attack nearest`, `Use held`). Rendering stops completely when the POV dialog is closed.
+- **Lightweight Bot POV (desktop 0.10.0-beta.9 and later)**: On-demand perspective (3D voxel) and top-down map views of loaded chunks with HUD, `WASD` + mouse-look pointer lock, and coordinate actions (`Look`, `Walk`, `Use block`, `Dig`, `Attack nearest`, `Use held`). Rendering stops completely when the POV dialog is closed.
 - **Interactive server menus**: Click slots in server chest GUIs (`/menu`, `/shop`, `/warp`) with full hover tooltips, downloaded server resource-pack item models, and bitmap-font GUI container backgrounds.
 
 ![Bot POV dashboard](docs/images/pov-view.png)
@@ -68,20 +69,20 @@ All releases and source archives are listed on the [GitHub Releases page](https:
 
 ### Privacy
 - **100% local execution**: Credentials and tokens stay on your device inside the local application data folder. Microsoft passwords never enter AFK Desk.
-- **Encrypted secrets**: Proxy passwords are encrypted at rest with Electron `safeStorage` (Windows Data Protection API).
+- **Encrypted secrets**: Proxy passwords are encrypted at rest with Electron `safeStorage` (Windows Data Protection API or macOS Keychain).
 - **Proxy IP leak protection**: When an account uses a proxy, AFK Desk skips direct HTTP resource-pack downloads by default (while still answering `accepted` so servers do not kick the bot).
 - **Zero telemetry**: No analytics, remote control server, or third-party tracking.
 
 ## Supported Versions
 
-- **Java Edition (Windows & Android)**: **28 complete bot versions from `1.8.8` through `1.21.11`**, with automatic server version detection and explicit version selection:
+- **Java Edition (Windows, macOS source build, and Android)**: **28 complete bot versions from `1.8.8` through `1.21.11`**, with automatic server version detection and explicit version selection:
   `1.8.8`, `1.9.4`, `1.10.2`, `1.11.2`, `1.12.2`, `1.13.2`, `1.14.4`, `1.15.2`, `1.16.5`, `1.17.1`, `1.18.2`, `1.19`, `1.19.2`, `1.19.3`, `1.19.4`, `1.20`, `1.20.1`, `1.20.2`, `1.20.4`, `1.20.6`, `1.21.1`, `1.21.3`, `1.21.4`, `1.21.5`, `1.21.6`, `1.21.8`, `1.21.9`, `1.21.11`.
 - **Modded & Proxy Servers**: Supports Vanilla, Paper/Spigot/Purpur, BungeeCord/Velocity, and lightweight brand/channel/legacy Forge FML1–FML3 handshakes. Client-side Java mod code is not executed. See [docs/COMPATIBILITY.md](docs/COMPATIBILITY.md) for exact boundaries.
-- **Bedrock Edition (Windows 0.10.0-beta.9 and later)**: Supports Microsoft sign-in, connecting, chat/commands, auto-reconnect, and basic health/hunger/position telemetry over UDP/RakNet. Movement, inventory actions, POV blocks, and TCP proxies are not enabled for Bedrock.
+- **Bedrock Edition (desktop 0.10.0-beta.9 and later)**: Supports Microsoft sign-in, connecting, chat/commands, auto-reconnect, and basic health/hunger/position telemetry over UDP/RakNet. Movement, inventory actions, POV blocks, and TCP proxies are not enabled for Bedrock.
 
 ## Quick Start
 
-1. **Install**: Download and run the [Windows installer or Android APK](#downloads).
+1. **Install**: Download and run the [Windows installer or Android APK](#downloads), or [build the macOS app from source](desktop/README.md#build-the-macos-app).
 2. **Add an account**: Click **Add account**, enter a profile name, your Microsoft account email, and the server address (`host:port`), then click **Save account**.
 3. **Connect**: Select the profile and click **Connect**.
 4. **Sign in with Microsoft**: Copy the one-time device code shown in AFK Desk, click **Sign in with a different account** (or open `https://microsoft.com/link` in your browser), and approve access.
