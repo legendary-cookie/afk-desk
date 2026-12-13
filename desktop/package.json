@@ -16,6 +16,7 @@
     "server": "node server/cli.cjs",
     "test": "node --test",
     "dist": "electron-builder --win nsis",
+    "dist:mac": "electron-builder --mac dmg zip",
     "postinstall": "patch-package",
     "test:e2e": "node --test --test-concurrency=1 e2e/*.e2e.cjs"
   },
@@ -70,6 +71,12 @@
       "target": "nsis",
       "icon": "assets/afk-desk.ico",
       "artifactName": "AFK-Desk-Setup-${version}.${ext}"
+    },
+    "mac": {
+      "target": ["dmg", "zip"],
+      "icon": "assets/afk-desk.icns",
+      "category": "public.app-category.utilities",
+      "artifactName": "AFK-Desk-${version}-${arch}.${ext}"
     },
     "nsis": {
       "oneClick": false,

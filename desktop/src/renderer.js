@@ -1082,7 +1082,7 @@ function openAccountDialog(account, importing = false) {
   el['proxy-username'].value = account?.proxy?.username || ''
   el['proxy-password'].value = ''
   el['proxy-password'].placeholder = account?.proxy?.hasPassword ? 'Saved password unchanged' : 'Not saved yet'
-  el['proxy-password-help'].textContent = account?.proxy?.hasPassword ? 'A password is saved with Windows encryption. Enter a new one only to replace it.' : 'Encrypted with Windows protection when saved.'
+  el['proxy-password-help'].textContent = account?.proxy?.hasPassword ? 'A password is saved with your operating system’s secure storage. Enter a new one only to replace it.' : 'Encrypted with your operating system’s secure storage when saved.'
   el['proxy-clear-password'].checked = false
   el['share-proxy-pool'].checked = account?.shareProxyToPool === true
   el['proxy-label'].value = account?.proxyLabel || ''

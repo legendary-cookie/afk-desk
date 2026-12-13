@@ -26,6 +26,34 @@ jobs:
         run: npm ci --prefix ../mobile/nodejs-assets/nodejs-project
       - run: npm test
 
+  desktop-macos:
+    runs-on: macos-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: desktop
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: desktop/package-lock.json
+      - run: npm ci
+      - name: Install patched Android engine dependencies for cross-platform tests
+        run: npm ci --prefix ../mobile/nodejs-assets/nodejs-project
+      - run: npm test
+      - name: Package macOS desktop app (unsigned)
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+        run: npm run dist:mac
+      - name: Smoke test packaged macOS app
+        timeout-minutes: 2
+        run: |
+          APP_BIN="$(find dist -maxdepth 5 -path '*.app/Contents/MacOS/AFK Desk' -type f | head -n 1)"
+          test -n "$APP_BIN"
+          "$APP_BIN" --smoke-test
+
   mobile:
     runs-on: ubuntu-latest
     defaults:
