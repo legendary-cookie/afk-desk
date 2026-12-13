@@ -8,7 +8,10 @@ const SUPPORTED_VERSION = minecraftData.versions.bedrock.filter((entry) => entry
 const EYE_HEIGHT = 1.62
 const STATIONARY_INPUTS = new Set(['jump', 'sneak', 'sprint', 'leftClick'])
 
-function raknetBackend () {
+function raknetBackend (platform = process.platform) {
+  // raknet-native@1.2.3 lacks modern macOS/Apple silicon prebuilds and crashes with SIGTRAP
+  // when compiled from source on macOS; use the patched pure-JS backend on darwin.
+  if (platform === 'darwin') return 'jsp-raknet'
   try { require('raknet-native'); return 'raknet-native' } catch { return 'jsp-raknet' }
 }
 
@@ -828,4 +831,4 @@ function textFields(version) {
 }
 function normalizeLoginCode(code = {}) { return { code: String(code.user_code || code.device_code || ''), verificationUri: String(code.verification_uri || code.verification_uri_complete || 'https://microsoft.com/link'), expiresIn: Number(code.expires_in) || 0 } }
 
-module.exports = { BedrockBotManager, bedrockCapabilities }
+module.exports = { BedrockBotManager, bedrockCapabilities, raknetBackend }

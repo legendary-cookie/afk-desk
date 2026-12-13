@@ -1,21 +1,5 @@
-diff --git a/node_modules/bedrock-protocol/src/rak.js b/node_modules/bedrock-protocol/src/rak.js
---- a/node_modules/bedrock-protocol/src/rak.js
-+++ b/node_modules/bedrock-protocol/src/rak.js
-@@ -184,5 +184,5 @@ class RakJsClient extends EventEmitter {
- 
-   async plainConnect (host = this.options.host, port = this.options.port) {
--    this.raknet = new Client(host, port)
-+    this.raknet = new Client(host, port, { protocolVersion: this.options.protocolVersion ?? 10 })
-     await this.raknet.connect()
- 
-@@ -246,5 +246,5 @@ class RakJsServer extends EventEmitter {
- 
-   async plainListen () {
--    this.raknet = new Server(this.options.host, this.options.port, this.server.getAdvertisement())
-+    this.raknet = new Server(this.options.host, this.options.port, this.server.getAdvertisement(), { protocolVersion: this.server.versionLessThan('1.19.30') ? 10 : 11 })
-     await this.raknet.listen(this.options.host, this.options.port)
-     this.raknet.on('openConnection', (conn) => {
 diff --git a/node_modules/bedrock-protocol/src/createClient.js b/node_modules/bedrock-protocol/src/createClient.js
+index 2b67904..33733ca 100644
 --- a/node_modules/bedrock-protocol/src/createClient.js
 +++ b/node_modules/bedrock-protocol/src/createClient.js
 @@ -1,5 +1,4 @@
@@ -24,7 +8,8 @@ diff --git a/node_modules/bedrock-protocol/src/createClient.js b/node_modules/be
  const { sleep } = require('./datatypes/util')
  const assert = require('assert')
  const Options = require('./options')
-@@ -99,6 +98,7 @@ function connect (client) {
+@@ -99,7 +98,8 @@ function connect (client) {
+   }
  }
  
 -async function ping ({ host, port }) {
@@ -33,3 +18,37 @@ diff --git a/node_modules/bedrock-protocol/src/createClient.js b/node_modules/be
    const con = new RakClient({ host, port })
  
    try {
+diff --git a/node_modules/bedrock-protocol/src/rak.js b/node_modules/bedrock-protocol/src/rak.js
+index fafe27c..95d84e2 100644
+--- a/node_modules/bedrock-protocol/src/rak.js
++++ b/node_modules/bedrock-protocol/src/rak.js
+@@ -140,9 +140,10 @@ class RakNativeServer extends EventEmitter {
+ }
+ 
+ class RakJsClient extends EventEmitter {
+-  constructor (options = {}) {
++  constructor (options = {}, client) {
+     super()
+     this.options = options
++    this.protocolVersion = options.protocolVersion ?? (client?.versionGreaterThanOrEqualTo('1.19.30') ? 11 : 10)
+     this.onConnected = () => { }
+     this.onCloseConnection = () => { }
+     this.onEncapsulated = () => { }
+@@ -183,7 +184,7 @@ class RakJsClient extends EventEmitter {
+   }
+ 
+   async plainConnect (host = this.options.host, port = this.options.port) {
+-    this.raknet = new Client(host, port)
++    this.raknet = new Client(host, port, { protocolVersion: this.protocolVersion })
+     await this.raknet.connect()
+ 
+     this.raknet.on('connecting', () => {
+@@ -245,7 +246,7 @@ class RakJsServer extends EventEmitter {
+   }
+ 
+   async plainListen () {
+-    this.raknet = new Server(this.options.host, this.options.port, this.server.getAdvertisement())
++    this.raknet = new Server(this.options.host, this.options.port, this.server.getAdvertisement(), { protocolVersion: this.server.versionLessThan('1.19.30') ? 10 : 11 })
+     await this.raknet.listen(this.options.host, this.options.port)
+     this.raknet.on('openConnection', (conn) => {
+       conn.sendReliable = (buffer, immediate) => {
