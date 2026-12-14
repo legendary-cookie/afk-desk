@@ -39,25 +39,38 @@ if (isSecondInstance) app.quit()
 let embeddedServer = null
 let storageErrorShown = false
 let inventoryCaptureWin = null
+let inventoryCapturePromise = null
 let inventoryCaptureIdleTimer = null
+let inventoryCaptureActive = 0
 
 function closeInventoryCaptureWindow() {
   if (inventoryCaptureIdleTimer) { clearTimeout(inventoryCaptureIdleTimer); inventoryCaptureIdleTimer = null }
+  inventoryCapturePromise = null
   if (inventoryCaptureWin && !inventoryCaptureWin.isDestroyed?.()) {
     try { inventoryCaptureWin.destroy() } catch {}
   }
   inventoryCaptureWin = null
 }
 
-async function getInventoryCaptureWindow() {
-  if (inventoryCaptureIdleTimer) { clearTimeout(inventoryCaptureIdleTimer); inventoryCaptureIdleTimer = null }
-  if (!inventoryCaptureWin || inventoryCaptureWin.isDestroyed?.()) {
-    inventoryCaptureWin = new BrowserWindow({ show: false, width: 900, height: 400, webPreferences: { offscreen: true, nodeIntegration: false, contextIsolation: true } })
-    await inventoryCaptureWin.loadURL('data:text/html,<html><body style="margin:0"><canvas id="c" width="900" height="400"></canvas></body></html>')
-  }
+function scheduleInventoryCaptureIdleClose() {
+  if (inventoryCaptureIdleTimer) clearTimeout(inventoryCaptureIdleTimer)
+  if (inventoryCaptureActive > 0) return
   inventoryCaptureIdleTimer = setTimeout(closeInventoryCaptureWindow, 30_000)
   inventoryCaptureIdleTimer.unref?.()
-  return inventoryCaptureWin
+}
+
+async function getInventoryCaptureWindow() {
+  if (inventoryCaptureIdleTimer) { clearTimeout(inventoryCaptureIdleTimer); inventoryCaptureIdleTimer = null }
+  if (inventoryCaptureWin && !inventoryCaptureWin.isDestroyed?.()) return inventoryCaptureWin
+  if (!inventoryCapturePromise) {
+    inventoryCapturePromise = (async () => {
+      const win = new BrowserWindow({ show: false, width: 900, height: 400, webPreferences: { offscreen: true, nodeIntegration: false, contextIsolation: true } })
+      await win.loadURL('data:text/html,<html><body style="margin:0"><canvas id="c" width="900" height="400"></canvas></body></html>')
+      inventoryCaptureWin = win
+      return win
+    })().finally(() => { inventoryCapturePromise = null })
+  }
+  return inventoryCapturePromise
 }
 
 function flushVisibleTelemetry() {
@@ -252,12 +265,16 @@ app.whenReady().then(async () => {
           if (typeof data === 'string' && data.startsWith('data:image/png;base64,')) images.push({ name: 'pov.png', data: Buffer.from(data.slice(22), 'base64') })
         }
         if (settings.notifyAttachInventory) {
+          inventoryCaptureActive += 1
           try {
             const win = await getInventoryCaptureWindow()
             const layout = inventoryLayout(await inventory)
             const data = await win.webContents.executeJavaScript(`(() => { const c = document.getElementById('c'), x = c.getContext('2d'); x.fillStyle = '#20242a'; x.fillRect(0,0,900,400); x.font = '12px sans-serif'; for (const cell of ${JSON.stringify(layout)}) { const px = cell.x * 100, py = cell.y * 80; x.fillStyle = '#464e58'; x.fillRect(px+2,py+2,96,76); x.fillStyle = 'white'; x.fillText(cell.name,px+5,py+30,90); if (cell.count) x.fillText(String(cell.count),px+5,py+55); } return c.toDataURL('image/png').split(',')[1]; })()`)
             images.push({ name: 'inventory.png', data: Buffer.from(data, 'base64') })
-          } catch { closeInventoryCaptureWindow() }
+          } catch { closeInventoryCaptureWindow() } finally {
+            inventoryCaptureActive = Math.max(0, inventoryCaptureActive - 1)
+            scheduleInventoryCaptureIdleClose()
+          }
         }
         return images
       },

@@ -199,11 +199,11 @@ test('VMP entity packet shedding drops cosmetic entity packets while keeping mov
     const entry = Object.entries(mappings).find(([, n]) => n === name)
     return entry ? Number.parseInt(entry[0], entry[0].startsWith('0x') ? 16 : 10) : -1
   }
-  for (const dropped of ['entity_head_rotation', 'entity_look', 'entity_equipment', 'spawn_entity_experience_orb', 'collect']) {
+  for (const dropped of ['entity_head_rotation', 'entity_look', 'entity_equipment', 'collect']) {
     const id = idOf(dropped)
     if (id >= 0) assert.equal(ids.has(id), true, `${dropped} should be shed`)
   }
-  for (const kept of ['entity_velocity', 'rel_entity_move', 'entity_teleport', 'spawn_entity']) {
+  for (const kept of ['entity_velocity', 'rel_entity_move', 'entity_teleport', 'spawn_entity', 'spawn_entity_experience_orb']) {
     const id = idOf(kept)
     if (id >= 0) assert.equal(ids.has(id), false, `${kept} must be kept`)
   }

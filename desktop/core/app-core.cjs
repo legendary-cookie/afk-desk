@@ -353,7 +353,7 @@ class AppCore {
       save: (input) => {
         const startWithWindows = input?.startWithWindows === true
         const settings = this.settingsStore.save(input)
-        try { this.botManager.setViewDistance?.(botViewDistance(settings)) } catch {}
+        try { this.botManager.setViewDistance?.(botViewDistance(settings), { onlyElevated: true }) } catch {}
         this.platform.setAutoLaunch?.(startWithWindows)
         const remoteAccess = this.platform.saveRemoteAccess
           ? this.platform.saveRemoteAccess(input?.remoteAccess)

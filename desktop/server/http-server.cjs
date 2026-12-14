@@ -595,19 +595,18 @@ function createRemoteServer({
       const asset = loadStaticAsset(resolvedStatic.filePath, resolvedStatic.isIndexHtml)
       res.setHeader('ETag', asset.etag)
       res.setHeader('Cache-Control', 'no-cache')
+      if (asset.gzip) res.setHeader('Vary', 'Accept-Encoding')
       if (req.headers['if-none-match'] === asset.etag) {
         res.statusCode = 304
         return res.end()
       }
       const acceptEncoding = String(req.headers['accept-encoding'] || '')
-      const useGzip = Boolean(asset.gzip && /\bgzip\b/i.test(acceptEncoding))
+      const acceptsGzip = /\bgzip\b/i.test(acceptEncoding) && !/\bgzip\s*;\s*q=0(?:\.0+)?(?:\s*,|$)/i.test(acceptEncoding)
+      const useGzip = Boolean(asset.gzip && acceptsGzip)
       const body = useGzip ? asset.gzip : asset.raw
       res.statusCode = 200
       res.setHeader('Content-Type', contentType)
-      if (useGzip) {
-        res.setHeader('Content-Encoding', 'gzip')
-        res.setHeader('Vary', 'Accept-Encoding')
-      }
+      if (useGzip) res.setHeader('Content-Encoding', 'gzip')
       res.setHeader('Content-Length', body.length)
       if (method === 'HEAD') return res.end()
       res.end(body)
@@ -770,14 +769,19 @@ function createRemoteServer({
     if (serializedCache && serializedCache.has(cacheKey)) {
       frame = serializedCache.get(cacheKey)
     } else {
-      const projected = remoteEvent(channel, payload, actor)
-      if (projected === null) {
+      try {
+        const projected = remoteEvent(channel, payload, actor)
+        if (projected === null) {
+          if (serializedCache) serializedCache.set(cacheKey, null)
+          return
+        }
+        const safePayload = sanitizeRemoteOutput(core, projected)
+        frame = JSON.stringify({ channel, payload: safePayload })
+        if (serializedCache) serializedCache.set(cacheKey, frame)
+      } catch {
         if (serializedCache) serializedCache.set(cacheKey, null)
         return
       }
-      const safePayload = sanitizeRemoteOutput(core, projected)
-      frame = JSON.stringify({ channel, payload: safePayload })
-      if (serializedCache) serializedCache.set(cacheKey, frame)
     }
     if (frame === null) return
     try {

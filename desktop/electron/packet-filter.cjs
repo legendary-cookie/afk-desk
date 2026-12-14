@@ -34,7 +34,6 @@ const IGNORED_PLAY_PACKETS = new Set([
   'entity_head_rotation',
   'entity_look',
   'entity_equipment',
-  'spawn_entity_experience_orb',
   'collect'
 ])
 

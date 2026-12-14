@@ -520,8 +520,9 @@ class BotManager {
   // disabling auto-reconnect cancels any pending retry (a live session just stops
   // retrying once it ends). Returns false when the id has no reconnect state.
   // Applies a new view distance to bots already online (settings changed).
-  setViewDistance(chunks) {
+  setViewDistance(chunks, { onlyElevated = false } = {}) {
     for (const session of this.sessions.values()) {
+      if (onlyElevated && !session.viewDistanceDecayTimer) continue
       const bot = session.bot
       if (!bot?.entity || typeof bot.setSettings !== 'function' || bot.settings?.viewDistance === chunks) continue
       try { bot.setSettings({ viewDistance: chunks }) } catch {}
@@ -846,7 +847,7 @@ class BotManager {
 
   // Drops every unlocked stack whose name contains `filter` (all stacks when empty).
   async dropAll(id, { filter, signal } = {}) {
-    return this.withInventoryAction(id, async (bot, session) => {
+    return this.withInventoryAction(id, async (bot, session, scope) => {
       const locked = lockedSlotSet(session.account)
       const matching = (bot.inventory?.items?.() || []).filter((item) => !filter || itemNameMatches(item, filter))
       const droppable = matching.filter((item) => !locked.has(Number(item.slot)))
@@ -854,15 +855,22 @@ class BotManager {
       let dropped = 0
       for (const item of droppable) {
         if (signal?.aborted) throw codedError('ABORTED', 'Macro run was aborted.')
+        scope?.check?.()
+        if (this.sessions.get(id) !== session || !session.inventoryAction) break
         if (dropped > 0) {
-          const pauseMs = Math.max(0, Number(this.containerClickDelay()) || 0)
-          if (pauseMs > 0) await delay(pauseMs)
+          const pauseMs = Math.max(0, Number(this.containerClickDelay?.()) || 0)
+          if (pauseMs > 0) {
+            if (scope?.wait) await scope.wait(() => delay(pauseMs))
+            else await delay(pauseMs)
+          }
           if (signal?.aborted) throw codedError('ABORTED', 'Macro run was aborted.')
+          scope?.check?.()
+          if (this.sessions.get(id) !== session || !session.inventoryAction) break
         }
-        await this.dropSlotItems(id, bot, session, item.slot, item.count)
+        await (scope?.wait ? scope.wait(() => this.dropSlotItems(id, bot, session, item.slot, item.count)) : this.dropSlotItems(id, bot, session, item.slot, item.count))
         dropped += 1
       }
-      return { dropped: droppable.length }
+      return { dropped }
     })
   }
 
@@ -1003,10 +1011,16 @@ class BotManager {
     let blocks = cached && cached.radius === safeRadius && cached.x === anchor.x && cached.y === anchor.y && cached.z === anchor.z && Date.now() - cached.at < cacheLifetime ? cached.blocks : null
     if (!blocks) {
       blocks = []
+      const isFullUnitCube = (b) => {
+        if (!Array.isArray(b?.shapes) || b.shapes.length === 0) return true
+        if (b.shapes.length !== 1) return false
+        const s = b.shapes[0]
+        return Array.isArray(s) && s.length === 6 && s[0] === 0 && s[1] === 0 && s[2] === 0 && s[3] === 1 && s[4] === 1 && s[5] === 1
+      }
       const isOpaqueFull = (b) => Boolean(
-        b && b.boundingBox === 'block' && !b.transparent &&
+        b && b.boundingBox === 'block' && !b.transparent && isFullUnitCube(b) &&
         !WATER_NAMES.has(b.name) && !WATERLIKE_NAMES.has(b.name) &&
-        !/glass|leaves|ice|slab|stairs|fence|wall|door|trapdoor|chest|barrel|bed|banner|carpet|snow|pane|bars|spawner/.test(String(b.name || ''))
+        !/glass|leaves|ice|slab|stairs|fence|wall|door|trapdoor|chest|barrel|bed|banner|carpet|snow|pane|bars|spawner|farmland|dirt_path|soul_sand|sculk_sensor|mud|honey_block|slime_block|hopper|cauldron|anvil|enchanting_table|end_portal_frame|lectern|composter|bell|lantern|chain|campfire|cake/.test(String(b.name || ''))
       )
       const cullHidden = safeRadius > 6 && !isOpaqueFull(bot.blockAt?.(new Vec3(anchor.x, anchor.y + 1, anchor.z), false))
       // At most 16,000 blocks and 594,441 cell probes (8 chunks, nine Y levels).
@@ -1302,7 +1316,7 @@ class BotManager {
         let clicks = 0
         for (const item of items) {
           scope.check()
-          if (session.safetyPending || !isDepositActive(session, depositRevision)) break
+          if (session.safetyPending || !isDepositActive(session, depositRevision) || this.hasMovementClaims?.(session)) break
           const slot = Number(item.slot)
           if (lockedSlotSet(session.account).has(slot)) continue
           const current = session.bot.inventory?.slots?.[slot]
@@ -1311,7 +1325,7 @@ class BotManager {
             const clickPauseMs = Math.max(0, Number(this.containerClickDelay?.()) || 0)
             if (clickPauseMs > 0) await scope.wait(() => delay(clickPauseMs))
             scope.check()
-            if (session.safetyPending || !isDepositActive(session, depositRevision)) break
+            if (session.safetyPending || !isDepositActive(session, depositRevision) || this.hasMovementClaims?.(session)) break
           }
           deposited += await scope.wait(() => transferPlayerSlot(session.bot, chest, slot, current.count))
           clicks += 1
@@ -1632,7 +1646,7 @@ class BotManager {
 
   runAntiAfkCycle(id) {
     const session = this.sessions.get(id)
-    if (!session?.bot?.entity) return
+    if (!session?.bot?.entity || session.depositing) return
     // A macro holding movement keeps the keys; the next cycle resumes once it lets go.
     if (this.macroHoldsMovement(session)) return
     const { bot } = session

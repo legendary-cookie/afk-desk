@@ -1,5 +1,5 @@
 diff --git a/node_modules/mineflayer/lib/plugins/physics.js b/node_modules/mineflayer/lib/plugins/physics.js
-index cecae69..5325769 100644
+index cecae69..659c53d 100644
 --- a/node_modules/mineflayer/lib/plugins/physics.js
 +++ b/node_modules/mineflayer/lib/plugins/physics.js
 @@ -1,6 +1,5 @@
@@ -64,7 +64,7 @@ index cecae69..5325769 100644
    let doPhysicsTimer = null
    let lastPhysicsFrameTime = null
    let shouldUsePhysics = false
-@@ -59,33 +91,63 @@ function inject (bot, { physicsEnabled, maxCatchupTicks }) {
+@@ -59,33 +91,67 @@ function inject (bot, { physicsEnabled, maxCatchupTicks }) {
    // use WSL or switch to Linux
    // see: https://discord.com/channels/413438066984747026/519952494768685086/901948718255833158
    let timeAccumulator = 0
@@ -81,11 +81,11 @@ index cecae69..5325769 100644
 +    // Emit at most one physics tick per 10ms scheduler sample so an event-loop or
 +    // GC stall never blasts multiple position + tick_end packets in <1ms.
 +    if (timeAccumulator >= PHYSICS_TIMESTEP) {
++      timeAccumulator = Math.min(timeAccumulator - PHYSICS_TIMESTEP, PHYSICS_TIMESTEP)
        tickPhysics(now)
 -      timeAccumulator -= PHYSICS_TIMESTEP
 -      catchupTicks++
 -      if (catchupTicks >= PHYSICS_CATCHUP_TICKS) break
-+      timeAccumulator = Math.min(timeAccumulator - PHYSICS_TIMESTEP, PHYSICS_TIMESTEP)
      }
    }
  
@@ -136,14 +136,18 @@ index cecae69..5325769 100644
 +      jump: controlState.jump,
 +      shift: controlState.sneak,
 +      sprint: controlState.sprint
++    }
++    if (bot.__afkDeskLastPlayerInput !== undefined) {
++      if (JSON.stringify(inputs) === bot.__afkDeskLastPlayerInput) return
++    } else if (lastSentInput !== null && Object.keys(inputs).every(key => inputs[key] === lastSentInput[key])) {
++      return
      }
-+    if (lastSentInput !== null && Object.keys(inputs).every(key => inputs[key] === lastSentInput[key])) return
 +    bot._client.write('player_input', { inputs })
 +    lastSentInput = inputs
    }
  
    // remove this when 'physicTick' is removed
-@@ -94,8 +156,10 @@ function inject (bot, { physicsEnabled, maxCatchupTicks }) {
+@@ -94,8 +160,10 @@ function inject (bot, { physicsEnabled, maxCatchupTicks }) {
    })
  
    function cleanup () {
@@ -156,7 +160,7 @@ index cecae69..5325769 100644
    }
  
    function sendPacketPosition (position, onGround) {
-@@ -159,16 +223,6 @@ function inject (bot, { physicsEnabled, maxCatchupTicks }) {
+@@ -159,16 +227,6 @@ function inject (bot, { physicsEnabled, maxCatchupTicks }) {
      // Don't send position with invalid coordinates (NaN after death)
      if (!Number.isFinite(bot.entity.position.x)) return
  
@@ -173,7 +177,7 @@ index cecae69..5325769 100644
      const yaw = Math.fround(conv.toNotchianYaw(lastSentYaw))
      const pitch = Math.fround(conv.toNotchianPitch(lastSentPitch))
      const position = bot.entity.position
-@@ -258,14 +312,7 @@ function inject (bot, { physicsEnabled, maxCatchupTicks }) {
+@@ -258,14 +316,7 @@ function inject (bot, { physicsEnabled, maxCatchupTicks }) {
          jumpBoost: 0
        })
      } else if (control === 'sneak') {
@@ -189,7 +193,7 @@ index cecae69..5325769 100644
          // Legacy entity_action approach for older versions
          bot._client.write('entity_action', {
            entityId: bot.entity.id,
-@@ -484,7 +531,8 @@ function inject (bot, { physicsEnabled, maxCatchupTicks }) {
+@@ -484,7 +535,8 @@ function inject (bot, { physicsEnabled, maxCatchupTicks }) {
      shouldUsePhysics = false
      if (doPhysicsTimer === null) {
        lastPhysicsFrameTime = performance.now()
