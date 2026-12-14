@@ -1,5 +1,5 @@
 diff --git a/node_modules/mineflayer/lib/plugins/physics.js b/node_modules/mineflayer/lib/plugins/physics.js
-index cecae69..f8271fc 100644
+index cecae69..659c53d 100644
 --- a/node_modules/mineflayer/lib/plugins/physics.js
 +++ b/node_modules/mineflayer/lib/plugins/physics.js
 @@ -1,6 +1,5 @@
@@ -9,7 +9,7 @@ index cecae69..f8271fc 100644
  const conv = require('../conversions')
  const { performance } = require('perf_hooks')
  const { createDoneTask, createTask } = require('../promise_utils')
-@@ -12,6 +11,11 @@ module.exports = inject
+@@ -12,14 +11,46 @@ module.exports = inject
  const PI = Math.PI
  const PI_2 = Math.PI * 2
  const PHYSICS_INTERVAL_MS = 50
@@ -19,9 +19,35 @@ index cecae69..f8271fc 100644
 +// A shorter sampler keeps the simulation at 20 TPS while avoiding burst ticks.
 +const PHYSICS_SCHEDULER_INTERVAL_MS = 10
  const PHYSICS_TIMESTEP = PHYSICS_INTERVAL_MS / 1000 // 0.05
-
+ 
++// Lithium-style shared physics clock: one 10ms timer drives all active bots
++// instead of spawning N independent 100Hz setInterval timers.
++const activePhysicsCallbacks = new Set()
++let sharedPhysicsTimer = null
++
++function registerPhysicsCallback (fn) {
++  if (activePhysicsCallbacks.has(fn)) return
++  activePhysicsCallbacks.add(fn)
++  if (sharedPhysicsTimer === null) {
++    sharedPhysicsTimer = setInterval(() => {
++      for (const callback of activePhysicsCallbacks) {
++        try { callback() } catch {}
++      }
++    }, PHYSICS_SCHEDULER_INTERVAL_MS)
++  }
++}
++
++function unregisterPhysicsCallback (fn) {
++  activePhysicsCallbacks.delete(fn)
++  if (activePhysicsCallbacks.size === 0 && sharedPhysicsTimer !== null) {
++    clearInterval(sharedPhysicsTimer)
++    sharedPhysicsTimer = null
++  }
++}
++
  function inject (bot, { physicsEnabled, maxCatchupTicks }) {
-@@ -20,6 +24,8 @@ function inject (bot, { physicsEnabled, maxCatchupTicks }) {
+   const PHYSICS_CATCHUP_TICKS = maxCatchupTicks ?? 4
+   const world = { getBlock: (pos) => { return bot.blockAt(pos, false) } }
    const physics = Physics(bot.registry, world)
  
    const positionUpdateSentEveryTick = bot.supportFeature('positionUpdateSentEveryTick')
@@ -30,7 +56,7 @@ index cecae69..f8271fc 100644
  
    bot.jumpQueued = false
    bot.jumpTicks = 0 // autojump cooldown
-@@ -35,6 +41,7 @@ function inject (bot, { physicsEnabled, maxCatchupTicks }) {
+@@ -35,6 +66,7 @@ function inject (bot, { physicsEnabled, maxCatchupTicks }) {
    }
    let lastSentYaw = null
    let lastSentPitch = null
@@ -38,7 +64,29 @@ index cecae69..f8271fc 100644
    let doPhysicsTimer = null
    let lastPhysicsFrameTime = null
    let shouldUsePhysics = false
-@@ -76,16 +83,48 @@ function inject (bot, { physicsEnabled, maxCatchupTicks }) {
+@@ -59,33 +91,67 @@ function inject (bot, { physicsEnabled, maxCatchupTicks }) {
+   // use WSL or switch to Linux
+   // see: https://discord.com/channels/413438066984747026/519952494768685086/901948718255833158
+   let timeAccumulator = 0
+-  let catchupTicks = 0
+   function doPhysics () {
+     const now = performance.now()
+-    const deltaSeconds = (now - lastPhysicsFrameTime) / 1000
++    const deltaSeconds = Math.min((now - lastPhysicsFrameTime) / 1000, PHYSICS_TIMESTEP * PHYSICS_CATCHUP_TICKS)
+     lastPhysicsFrameTime = now
+ 
+     timeAccumulator += deltaSeconds
+-    catchupTicks = 0
+-    while (timeAccumulator >= PHYSICS_TIMESTEP) {
++    // Emit at most one physics tick per 10ms scheduler sample so an event-loop or
++    // GC stall never blasts multiple position + tick_end packets in <1ms.
++    if (timeAccumulator >= PHYSICS_TIMESTEP) {
++      timeAccumulator = Math.min(timeAccumulator - PHYSICS_TIMESTEP, PHYSICS_TIMESTEP)
+       tickPhysics(now)
+-      timeAccumulator -= PHYSICS_TIMESTEP
+-      catchupTicks++
+-      if (catchupTicks >= PHYSICS_CATCHUP_TICKS) break
+     }
    }
  
    function tickPhysics (now) {
@@ -88,14 +136,31 @@ index cecae69..f8271fc 100644
 +      jump: controlState.jump,
 +      shift: controlState.sneak,
 +      sprint: controlState.sprint
++    }
++    if (bot.__afkDeskLastPlayerInput !== undefined) {
++      if (JSON.stringify(inputs) === bot.__afkDeskLastPlayerInput) return
++    } else if (lastSentInput !== null && Object.keys(inputs).every(key => inputs[key] === lastSentInput[key])) {
++      return
      }
-+    if (lastSentInput !== null && Object.keys(inputs).every(key => inputs[key] === lastSentInput[key])) return
 +    bot._client.write('player_input', { inputs })
 +    lastSentInput = inputs
    }
  
    // remove this when 'physicTick' is removed
-@@ -159,16 +198,6 @@ function inject (bot, { physicsEnabled, maxCatchupTicks }) {
+@@ -94,8 +160,10 @@ function inject (bot, { physicsEnabled, maxCatchupTicks }) {
+   })
+ 
+   function cleanup () {
+-    clearInterval(doPhysicsTimer)
+-    doPhysicsTimer = null
++    if (doPhysicsTimer !== null) {
++      unregisterPhysicsCallback(doPhysics)
++      doPhysicsTimer = null
++    }
+   }
+ 
+   function sendPacketPosition (position, onGround) {
+@@ -159,16 +227,6 @@ function inject (bot, { physicsEnabled, maxCatchupTicks }) {
      // Don't send position with invalid coordinates (NaN after death)
      if (!Number.isFinite(bot.entity.position.x)) return
  
@@ -112,7 +177,7 @@ index cecae69..f8271fc 100644
      const yaw = Math.fround(conv.toNotchianYaw(lastSentYaw))
      const pitch = Math.fround(conv.toNotchianPitch(lastSentPitch))
      const position = bot.entity.position
-@@ -258,14 +287,7 @@ function inject (bot, { physicsEnabled, maxCatchupTicks }) {
+@@ -258,14 +316,7 @@ function inject (bot, { physicsEnabled, maxCatchupTicks }) {
          jumpBoost: 0
        })
      } else if (control === 'sneak') {
@@ -128,12 +193,13 @@ index cecae69..f8271fc 100644
          // Legacy entity_action approach for older versions
          bot._client.write('entity_action', {
            entityId: bot.entity.id,
-@@ -484,7 +506,7 @@ function inject (bot, { physicsEnabled, maxCatchupTicks }) {
+@@ -484,7 +535,8 @@ function inject (bot, { physicsEnabled, maxCatchupTicks }) {
      shouldUsePhysics = false
      if (doPhysicsTimer === null) {
        lastPhysicsFrameTime = performance.now()
 -      doPhysicsTimer = setInterval(doPhysics, PHYSICS_INTERVAL_MS)
-+      doPhysicsTimer = setInterval(doPhysics, PHYSICS_SCHEDULER_INTERVAL_MS)
++      registerPhysicsCallback(doPhysics)
++      doPhysicsTimer = true
      }
    })
    bot.on('end', cleanup)

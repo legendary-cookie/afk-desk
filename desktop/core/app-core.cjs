@@ -11,7 +11,7 @@ const { BotManager: DefaultBotManager, normalizeSkinUrl: defaultNormalizeSkinUrl
 const { BedrockBotManager: DefaultBedrockBotManager } = require('../electron/bedrock-bot-manager.cjs')
 const { MultiEditionBotManager: DefaultMultiEditionBotManager } = require('../electron/multi-edition-manager.cjs')
 const { DiagnosticLog } = require('../electron/diagnostic-log.cjs')
-const { botViewDistance, BASE_VIEW_DISTANCE } = require('../electron/view-distance.cjs')
+const { botViewDistance, idleViewDistance, IDLE_VIEW_DISTANCE } = require('../electron/view-distance.cjs')
 const { MacroLibraryStore, writeBackV1 } = require('../electron/macro/library-store.cjs')
 const macroModel = require('../electron/macro/model.cjs')
 const macroTriggers = require('../electron/macro/triggers.cjs')
@@ -120,7 +120,7 @@ class AppCore {
       // system app-data folder, NOT in AFK Desk's own userData folder.
       appDataPath: resolveSystemAppData(process.env, userDataPath),
       useLauncherPackCache: () => this.settingsStore.get().useLauncherPackCache,
-      viewDistance: () => { try { return botViewDistance(this.settingsStore.get()) } catch { return BASE_VIEW_DISTANCE } },
+      viewDistance: () => { try { return idleViewDistance(this.settingsStore.get()) } catch { return IDLE_VIEW_DISTANCE } },
       emit: this.emitBotEvent.bind(this),
       diagnose: (entry) => {
         this.diagnosticLog.write(entry)
@@ -353,7 +353,7 @@ class AppCore {
       save: (input) => {
         const startWithWindows = input?.startWithWindows === true
         const settings = this.settingsStore.save(input)
-        try { this.botManager.setViewDistance?.(botViewDistance(settings)) } catch {}
+        try { this.botManager.setViewDistance?.(botViewDistance(settings), { onlyElevated: true }) } catch {}
         this.platform.setAutoLaunch?.(startWithWindows)
         const remoteAccess = this.platform.saveRemoteAccess
           ? this.platform.saveRemoteAccess(input?.remoteAccess)

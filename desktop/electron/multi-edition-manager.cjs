@@ -24,7 +24,7 @@ class MultiEditionBotManager {
     if (typeof manager?.updateAccountConfig === 'function') return manager.updateAccountConfig(account)
   }
 
-  setViewDistance(chunks) { this.java?.setViewDistance?.(chunks) }
+  setViewDistance(chunks, options) { this.java?.setViewDistance?.(chunks, options) }
 
   getUpcomingRuns(id) { return this.manager(id).getUpcomingRuns?.(id) || [] }
   disconnect(id) { return this.manager(id).disconnect(id) }

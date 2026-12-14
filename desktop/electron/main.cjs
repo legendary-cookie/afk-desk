@@ -39,6 +39,50 @@ const isSecondInstance = !smokeTest && app.requestSingleInstanceLock?.() === fal
 if (isSecondInstance) app.quit()
 let embeddedServer = null
 let storageErrorShown = false
+let inventoryCaptureWin = null
+let inventoryCapturePromise = null
+let inventoryCaptureIdleTimer = null
+let inventoryCaptureActive = 0
+
+function closeInventoryCaptureWindow() {
+  if (inventoryCaptureIdleTimer) { clearTimeout(inventoryCaptureIdleTimer); inventoryCaptureIdleTimer = null }
+  inventoryCapturePromise = null
+  if (inventoryCaptureWin && !inventoryCaptureWin.isDestroyed?.()) {
+    try { inventoryCaptureWin.destroy() } catch {}
+  }
+  inventoryCaptureWin = null
+}
+
+function scheduleInventoryCaptureIdleClose() {
+  if (inventoryCaptureIdleTimer) clearTimeout(inventoryCaptureIdleTimer)
+  if (inventoryCaptureActive > 0) return
+  inventoryCaptureIdleTimer = setTimeout(closeInventoryCaptureWindow, 30_000)
+  inventoryCaptureIdleTimer.unref?.()
+}
+
+async function getInventoryCaptureWindow() {
+  if (inventoryCaptureIdleTimer) { clearTimeout(inventoryCaptureIdleTimer); inventoryCaptureIdleTimer = null }
+  if (inventoryCaptureWin && !inventoryCaptureWin.isDestroyed?.()) return inventoryCaptureWin
+  if (!inventoryCapturePromise) {
+    inventoryCapturePromise = (async () => {
+      const win = new BrowserWindow({ show: false, width: 900, height: 400, webPreferences: { offscreen: true, nodeIntegration: false, contextIsolation: true } })
+      await win.loadURL('data:text/html,<html><body style="margin:0"><canvas id="c" width="900" height="400"></canvas></body></html>')
+      inventoryCaptureWin = win
+      return win
+    })().finally(() => { inventoryCapturePromise = null })
+  }
+  return inventoryCapturePromise
+}
+
+function flushVisibleTelemetry() {
+  if (!core || !mainWindow || mainWindow.isDestroyed?.()) return
+  try {
+    for (const acc of core.accounts.list()) {
+      const st = core.status(acc.id)
+      if (st?.telemetry) sendToWindow(mainWindow, 'bot:event', { type: 'telemetry', id: acc.id, payload: st.telemetry })
+    }
+  } catch {}
+}
 const offscreenPov = createOffscreenPov({
   createWindow: () => {
     const win = new BrowserWindow({ show: false, width: 640, height: 360, webPreferences: {
@@ -72,6 +116,8 @@ function createWindow() {
     }
   })
   restrictWindow(mainWindow)
+  mainWindow.on?.('restore', flushVisibleTelemetry)
+  mainWindow.on?.('show', flushVisibleTelemetry)
   mainWindow.on?.('close', () => { if (keepRunningInBackground()) showTray() })
   mainWindow.on?.('closed', () => { mainWindow = null })
   if (smokeTest) {
@@ -220,14 +266,16 @@ app.whenReady().then(async () => {
           if (typeof data === 'string' && data.startsWith('data:image/png;base64,')) images.push({ name: 'pov.png', data: Buffer.from(data.slice(22), 'base64') })
         }
         if (settings.notifyAttachInventory) {
-          let win
+          inventoryCaptureActive += 1
           try {
-            win = new BrowserWindow({ show: false, width: 900, height: 400, webPreferences: { offscreen: true, nodeIntegration: false, contextIsolation: true } })
-            await win.loadURL('data:text/html,<html><body style="margin:0"><canvas id="c" width="900" height="400"></canvas></body></html>')
+            const win = await getInventoryCaptureWindow()
             const layout = inventoryLayout(await inventory)
             const data = await win.webContents.executeJavaScript(`(() => { const c = document.getElementById('c'), x = c.getContext('2d'); x.fillStyle = '#20242a'; x.fillRect(0,0,900,400); x.font = '12px sans-serif'; for (const cell of ${JSON.stringify(layout)}) { const px = cell.x * 100, py = cell.y * 80; x.fillStyle = '#464e58'; x.fillRect(px+2,py+2,96,76); x.fillStyle = 'white'; x.fillText(cell.name,px+5,py+30,90); if (cell.count) x.fillText(String(cell.count),px+5,py+55); } return c.toDataURL('image/png').split(',')[1]; })()`)
             images.push({ name: 'inventory.png', data: Buffer.from(data, 'base64') })
-          } catch {} finally { if (win && !win.isDestroyed()) win.destroy() }
+          } catch { closeInventoryCaptureWindow() } finally {
+            inventoryCaptureActive = Math.max(0, inventoryCaptureActive - 1)
+            scheduleInventoryCaptureIdleClose()
+          }
         }
         return images
       },
@@ -327,6 +375,7 @@ app.on('before-quit', () => {
   try { tray?.destroy() } catch {}
   tray = null
   offscreenPov.close()
+  closeInventoryCaptureWindow()
   void embeddedServer?.stop()
   void core?.shutdown()
 })

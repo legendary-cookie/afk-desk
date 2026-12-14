@@ -3,6 +3,7 @@ const http = require('node:http')
 const fs = require('node:fs')
 const os = require('node:os')
 const path = require('node:path')
+const zlib = require('node:zlib')
 const { WebSocketServer, WebSocket } = require('ws')
 const { AuthManager, scopeAllows } = require('./auth.cjs')
 const { createApiRouter, sanitizeRemoteOutput, remoteEvent, recordAudit } = require('./api-routes.cjs')
@@ -381,6 +382,30 @@ function createRemoteServer({
   const wsBySession = new Map()
   const wsByToken = new Map()
   const allWsClients = new Set()
+  const staticAssetCache = new Map()
+
+  function loadStaticAsset(filePath, isIndexHtml) {
+    const stat = fs.statSync(filePath)
+    const cached = staticAssetCache.get(filePath)
+    if (cached && cached.mtimeMs === stat.mtimeMs && cached.size === stat.size) return cached
+    let raw = fs.readFileSync(filePath)
+    if (isIndexHtml) {
+      // Align the embedded meta CSP with the HTTP CSP so browser fetch(/api/*) and WS(/ws) work
+      const htmlText = raw.toString('utf8').replace(
+        /<meta\s+http-equiv="Content-Security-Policy"[^>]*>/i,
+        `<meta http-equiv="Content-Security-Policy" content="${CSP_HEADER_VALUE}" />`
+      )
+      raw = Buffer.from(htmlText, 'utf8')
+    }
+    const ext = path.extname(filePath).toLowerCase()
+    const compressible = ext === '.html' || ext === '.css' || ext === '.js' || ext === '.json' || ext === '.svg'
+    const gzip = compressible && raw.length >= 1024 ? zlib.gzipSync(raw, { level: 6 }) : null
+    const etag = `W/"${stat.size.toString(16)}-${Math.floor(stat.mtimeMs).toString(16)}"`
+    const entry = { mtimeMs: stat.mtimeMs, size: stat.size, etag, raw, gzip }
+    if (staticAssetCache.size > 128) staticAssetCache.clear()
+    staticAssetCache.set(filePath, entry)
+    return entry
+  }
 
   const closeActorSockets = (map, id, reason) => {
     const set = map.get(id)
@@ -567,21 +592,24 @@ function createRemoteServer({
     try {
       const ext = path.extname(resolvedStatic.filePath).toLowerCase()
       const contentType = MIME_TYPES[ext] || 'application/octet-stream'
-      let content = fs.readFileSync(resolvedStatic.filePath)
-      if (resolvedStatic.isIndexHtml) {
-        // Align the embedded meta CSP with the HTTP CSP so browser fetch(/api/*) and WS(/ws) work
-        const htmlText = content.toString('utf8').replace(
-          /<meta\s+http-equiv="Content-Security-Policy"[^>]*>/i,
-          `<meta http-equiv="Content-Security-Policy" content="${CSP_HEADER_VALUE}" />`
-        )
-        content = Buffer.from(htmlText, 'utf8')
+      const asset = loadStaticAsset(resolvedStatic.filePath, resolvedStatic.isIndexHtml)
+      res.setHeader('ETag', asset.etag)
+      res.setHeader('Cache-Control', 'no-cache')
+      if (asset.gzip) res.setHeader('Vary', 'Accept-Encoding')
+      if (req.headers['if-none-match'] === asset.etag) {
+        res.statusCode = 304
+        return res.end()
       }
+      const acceptEncoding = String(req.headers['accept-encoding'] || '')
+      const acceptsGzip = /\bgzip\b/i.test(acceptEncoding) && !/\bgzip\s*;\s*q=0(?:\.0+)?(?:\s*,|$)/i.test(acceptEncoding)
+      const useGzip = Boolean(asset.gzip && acceptsGzip)
+      const body = useGzip ? asset.gzip : asset.raw
       res.statusCode = 200
       res.setHeader('Content-Type', contentType)
-      res.setHeader('Cache-Control', 'no-store')
-      res.setHeader('Content-Length', content.length)
+      if (useGzip) res.setHeader('Content-Encoding', 'gzip')
+      res.setHeader('Content-Length', body.length)
       if (method === 'HEAD') return res.end()
-      res.end(content)
+      res.end(body)
     } catch {
       return sendJson(res, 404, {
         ok: false,
@@ -729,25 +757,44 @@ function createRemoteServer({
     })
   })
 
-  function sendWsEvent(ws, channel, payload) {
+  function sendWsEvent(ws, channel, payload, serializedCache = null) {
     if (ws.readyState !== WebSocket.OPEN) return
     const actor = ws.actor
     if (!actor || !scopeAllows(actor.scope, 'read')) return
 
     if (!auth.isActorValid(actor)) { ws.close(4401, 'Credential expired or revoked.'); return }
     if (ws.bufferedAmount > 1024 * 1024) { ws.terminate(); return }
-    const projected = remoteEvent(channel, payload, actor)
-    if (projected === null) return
+    let frame
+    const cacheKey = serializedCache ? `${actor.kind || ''}:${actor.scope || ''}` : null
+    if (serializedCache && serializedCache.has(cacheKey)) {
+      frame = serializedCache.get(cacheKey)
+    } else {
+      try {
+        const projected = remoteEvent(channel, payload, actor)
+        if (projected === null) {
+          if (serializedCache) serializedCache.set(cacheKey, null)
+          return
+        }
+        const safePayload = sanitizeRemoteOutput(core, projected)
+        frame = JSON.stringify({ channel, payload: safePayload })
+        if (serializedCache) serializedCache.set(cacheKey, frame)
+      } catch {
+        if (serializedCache) serializedCache.set(cacheKey, null)
+        return
+      }
+    }
+    if (frame === null) return
     try {
-      const safePayload = sanitizeRemoteOutput(core, projected)
-      ws.send(JSON.stringify({ channel, payload: safePayload }))
+      ws.send(frame)
       if (ws.bufferedAmount > 1024 * 1024) ws.terminate()
     } catch {}
   }
 
   function broadcast(channel, payload) {
+    if (allWsClients.size === 0) return
+    const serializedCache = allWsClients.size > 1 ? new Map() : null
     for (const ws of allWsClients) {
-      sendWsEvent(ws, channel, payload)
+      sendWsEvent(ws, channel, payload, serializedCache)
     }
   }
 

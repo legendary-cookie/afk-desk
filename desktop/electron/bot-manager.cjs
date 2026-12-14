@@ -9,6 +9,7 @@ const { randomUUID } = require('node:crypto')
 const { isDeepStrictEqual } = require('node:util')
 const { profilePath, validateProfileId } = require('./profile-path.cjs')
 const { applyProtocolFixes } = require('./protocol-fixes.cjs')
+const { installPacketFilter, tuneGameSocket } = require('./packet-filter.cjs')
 const { createProxyConnect } = require('./proxy-connect.cjs')
 const { ResourcePackLoader, normalizePackEvent, discoverLauncherPackDirs, resolveSystemAppData } = require('./resource-pack.cjs')
 const { HostPolicyError } = require('./net-policy.cjs')
@@ -17,6 +18,7 @@ const {
   CONFIGURATION_PACKET_NAMES,
   installMovementPacketCompatibility,
   installModernPlayerInputCompatibility,
+  quantizeLookDelta,
   roundDiagnostic,
   vectorSnapshot,
   vectorDelta,
@@ -30,7 +32,9 @@ const { Vec3 } = require('vec3')
 const { pathfinder, Movements, goals } = require('mineflayer-pathfinder')
 const { normalizeVersionSelection } = require('./version-support.cjs')
 const { moddedBotOptions, installModdedCompatibility, installCustomChannels, normalizeModdedProfile } = require('./modded-compatibility.cjs')
-const { BASE_VIEW_DISTANCE } = require('./view-distance.cjs')
+const { BASE_VIEW_DISTANCE, IDLE_VIEW_DISTANCE, MAX_VIEW_DISTANCE } = require('./view-distance.cjs')
+const VIEW_DISTANCE_DECAY_MS = 60_000
+const TELEMETRY_COALESCE_MS = 250
 
 const CHEST_NAMES = new Set(['chest', 'trapped_chest', 'barrel'])
 const ARMOR_SLOT_TYPES = new Map([[5, 'helmet'], [6, 'chestplate'], [7, 'leggings'], [8, 'boots'], [45, 'off-hand']])
@@ -76,7 +80,8 @@ class BotManager {
     appDataPath = resolveSystemAppData(process.env, path.dirname(profilesPath)),
     userProfile = require('node:os').homedir(),
     useLauncherPackCache = () => true,
-    viewDistance = () => BASE_VIEW_DISTANCE
+    viewDistance = () => IDLE_VIEW_DISTANCE,
+    containerClickDelay = null
   }) {
     this.profilesPath = profilesPath
     this.secretBox = secretBox
@@ -90,7 +95,10 @@ class BotManager {
     this.clearAntiAfkTimer = clearAntiAfkTimer
     this.random = random
     this.diagnose = diagnose
-    this.viewDistance = typeof viewDistance === 'function' ? viewDistance : () => BASE_VIEW_DISTANCE
+    this.viewDistance = typeof viewDistance === 'function' ? viewDistance : () => IDLE_VIEW_DISTANCE
+    this.containerClickDelay = typeof containerClickDelay === 'function'
+      ? containerClickDelay
+      : () => 75 + Math.round(this.random() * 85)
     this.useLauncherPackCache = typeof useLauncherPackCache === 'function' ? useLauncherPackCache : () => useLauncherPackCache !== false
     this.resourcePackLoader = resourcePackLoader || new ResourcePackLoader({ cacheDir: path.join(path.dirname(profilesPath), 'resource-packs'), externalCacheDirs: discoverLauncherPackDirs({ appData: appDataPath, userProfile }) })
     this.sessions = new Map()
@@ -137,7 +145,9 @@ class BotManager {
     })
     installModdedCompatibility(bot._client, { ...account, version: connectionVersion }, modLog)
     installCustomChannels(bot._client, account, modLog)
-    bot.loadPlugin?.(pathfinder)
+    installPacketFilter(bot._client)
+    tuneGameSocket(bot._client?.socket)
+    bot._client?.on?.('connect', () => tuneGameSocket(bot._client?.socket))
     installMovementPacketCompatibility(bot)
     installModernPlayerInputCompatibility(bot)
 
@@ -150,7 +160,10 @@ class BotManager {
       moddedProfile: normalizeModdedProfile(account),
       antiAfkTimer: null,
       telemetryTimer: null,
+      telemetryThrottleTimer: null,
+      viewDistanceDecayTimer: null,
       chestScanTimer: null,
+      lastChestScanKey: '',
       connectionTimer: null,
       reconnectResetTimer: null,
       networkRecoveryTimer: null,
@@ -197,11 +210,11 @@ class BotManager {
       this.diagnose({ event: 'enchantment_registry', accountId: account.id, version: bot.version || account.version || 'auto', entries: [...bot.__afkDeskEnchantmentsById.entries()] })
     })
     bot.__afkDeskPacketDiagnostic = (entry) => this.diagnose({ ...entry, accountId: account.id, version: bot.version || account.version || 'auto' })
-    bot._client?.on?.('packet', (_data, meta) => {
-      if (CONFIGURATION_PACKET_NAMES.has(meta?.name)) {
-        bot.__afkDeskPacketDiagnostic({ event: 'protocol_packet', direction: 'in', name: meta.name, at: Date.now() })
-      }
-    })
+    for (const packetName of CONFIGURATION_PACKET_NAMES) {
+      bot._client?.on?.(packetName, () => {
+        bot.__afkDeskPacketDiagnostic({ event: 'protocol_packet', direction: 'in', name: packetName, at: Date.now() })
+      })
+    }
     bot.physicsEnabled = account.environmentalMovement !== false
     this.sessions.set(account.id, session)
     installSafety(this, account, session, reconnectState)
@@ -307,6 +320,10 @@ class BotManager {
     }
 
     const emitTelemetry = () => {
+      if (session.telemetryThrottleTimer) {
+        clearTimeout(session.telemetryThrottleTimer)
+        session.telemetryThrottleTimer = null
+      }
       if (!this.sessions.has(account.id)) return
       const snapshot = buildTelemetry(bot, session.nearestChest, session.account.environmentalMovement, session.fluidMotion, session.resourcePack)
       snapshot.safetyStatus = this.rejoinStatus?.(session) || session.safetyStatus || null
@@ -318,7 +335,16 @@ class BotManager {
       this.emit('telemetry', account.id, snapshot)
     }
 
-    hud.installHud(bot, emitTelemetry)
+    const scheduleTelemetry = () => {
+      if (session.telemetryThrottleTimer || !this.sessions.has(account.id)) return
+      session.telemetryThrottleTimer = setTimeout(() => {
+        session.telemetryThrottleTimer = null
+        emitTelemetry()
+      }, TELEMETRY_COALESCE_MS)
+      session.telemetryThrottleTimer.unref?.()
+    }
+
+    hud.installHud(bot, scheduleTelemetry)
     const requestRejoin = () => this.requestServerChange(account.id, session)
     for (const packet of ['login', 'respawn']) bot._client?.on?.(packet, requestRejoin)
     // Tab-list and scoreboard text change constantly (player counts, TPS) and are not a server switch.
@@ -339,12 +365,12 @@ class BotManager {
     bot.on('physicsTick', () => {
       if (session.account.environmentalMovement !== false) inspectFluidCurrent(bot, session.fluidMotion)
     })
-    bot.inventory?.on?.('updateSlot', emitTelemetry)
+    bot.inventory?.on?.('updateSlot', scheduleTelemetry)
     bot.on('windowOpen', (window) => {
       if (session.depositing) return
-      const emitWindow = () => this.emit('window', account.id, buildWindowSnapshot(window, bot.registry, bot.__afkDeskEnchantmentsById, session.resourcePack))
-      emitWindow()
       const snapshot = buildWindowSnapshot(window, bot.registry, bot.__afkDeskEnchantmentsById, session.resourcePack)
+      this.emit('window', account.id, snapshot)
+      const emitWindow = () => this.emit('window', account.id, buildWindowSnapshot(window, bot.registry, bot.__afkDeskEnchantmentsById, session.resourcePack))
       this.diagnose({
         event: 'server_window_open',
         accountId: account.id,
@@ -494,12 +520,34 @@ class BotManager {
   // disabling auto-reconnect cancels any pending retry (a live session just stops
   // retrying once it ends). Returns false when the id has no reconnect state.
   // Applies a new view distance to bots already online (settings changed).
-  setViewDistance(chunks) {
+  setViewDistance(chunks, { onlyElevated = false } = {}) {
     for (const session of this.sessions.values()) {
+      if (onlyElevated && !session.viewDistanceDecayTimer) continue
       const bot = session.bot
       if (!bot?.entity || typeof bot.setSettings !== 'function' || bot.settings?.viewDistance === chunks) continue
       try { bot.setSettings({ viewDistance: chunks }) } catch {}
     }
+  }
+
+  elevateViewDistance(id, neededChunks) {
+    const session = this.sessions.get(id)
+    const bot = session?.bot
+    if (!bot?.entity || typeof bot.setSettings !== 'function') return
+    const target = Math.max(IDLE_VIEW_DISTANCE, Math.min(MAX_VIEW_DISTANCE, Math.round(Number(neededChunks) || BASE_VIEW_DISTANCE)))
+    const current = Number(bot.settings?.viewDistance) || 0
+    if (current < target) {
+      try { bot.setSettings({ viewDistance: target }) } catch {}
+    }
+    if (session.viewDistanceDecayTimer) clearTimeout(session.viewDistanceDecayTimer)
+    session.viewDistanceDecayTimer = setTimeout(() => {
+      session.viewDistanceDecayTimer = null
+      if (this.sessions.get(id) !== session || !bot?.entity || typeof bot.setSettings !== 'function') return
+      const idle = this.viewDistance()
+      if ((Number(bot.settings?.viewDistance) || 0) > idle) {
+        try { bot.setSettings({ viewDistance: idle }) } catch {}
+      }
+    }, VIEW_DISTANCE_DECAY_MS)
+    session.viewDistanceDecayTimer.unref?.()
   }
 
   updateAccountConfig(account) {
@@ -799,16 +847,30 @@ class BotManager {
 
   // Drops every unlocked stack whose name contains `filter` (all stacks when empty).
   async dropAll(id, { filter, signal } = {}) {
-    return this.withInventoryAction(id, async (bot, session) => {
+    return this.withInventoryAction(id, async (bot, session, scope) => {
       const locked = lockedSlotSet(session.account)
       const matching = (bot.inventory?.items?.() || []).filter((item) => !filter || itemNameMatches(item, filter))
       const droppable = matching.filter((item) => !locked.has(Number(item.slot)))
       if (matching.length > 0 && droppable.length === 0) throw codedError('LOCKED_SLOT', 'All matching inventory stacks are locked.')
+      let dropped = 0
       for (const item of droppable) {
         if (signal?.aborted) throw codedError('ABORTED', 'Macro run was aborted.')
-        await this.dropSlotItems(id, bot, session, item.slot, item.count)
+        scope?.check?.()
+        if (this.sessions.get(id) !== session || !session.inventoryAction) break
+        if (dropped > 0) {
+          const pauseMs = Math.max(0, Number(this.containerClickDelay?.()) || 0)
+          if (pauseMs > 0) {
+            if (scope?.wait) await scope.wait(() => delay(pauseMs))
+            else await delay(pauseMs)
+          }
+          if (signal?.aborted) throw codedError('ABORTED', 'Macro run was aborted.')
+          scope?.check?.()
+          if (this.sessions.get(id) !== session || !session.inventoryAction) break
+        }
+        await (scope?.wait ? scope.wait(() => this.dropSlotItems(id, bot, session, item.slot, item.count)) : this.dropSlotItems(id, bot, session, item.slot, item.count))
+        dropped += 1
       }
-      return { dropped: droppable.length }
+      return { dropped }
     })
   }
 
@@ -921,6 +983,7 @@ class BotManager {
   minimapSnapshot(id, radius, mode) {
     const session = this.sessions.get(id)
     const bot = this.requireOnline(id)
+    this.elevateViewDistance(id, BASE_VIEW_DISTANCE)
     const position = bot.entity?.position
     if (!position) throw new Error('World position is not available yet.')
     const now = Date.now()
@@ -941,12 +1004,25 @@ class BotManager {
     const center = bot.entity?.position
     if (!center) throw new Error('World position is not available yet.')
     const safeRadius = Math.max(2, Math.min(Math.round(Number(radius) || 6), 128))
+    this.elevateViewDistance(id, Math.max(BASE_VIEW_DISTANCE, Math.ceil(safeRadius / 16)))
     const anchor = { x: Math.floor(center.x), y: Math.floor(center.y), z: Math.floor(center.z) }
     const cached = session?.worldBlockCache
     const cacheLifetime = Math.max(100, Math.min(Number(blockRefreshMs) || 1000, 10000))
     let blocks = cached && cached.radius === safeRadius && cached.x === anchor.x && cached.y === anchor.y && cached.z === anchor.z && Date.now() - cached.at < cacheLifetime ? cached.blocks : null
     if (!blocks) {
       blocks = []
+      const isFullUnitCube = (b) => {
+        if (!Array.isArray(b?.shapes) || b.shapes.length === 0) return true
+        if (b.shapes.length !== 1) return false
+        const s = b.shapes[0]
+        return Array.isArray(s) && s.length === 6 && s[0] === 0 && s[1] === 0 && s[2] === 0 && s[3] === 1 && s[4] === 1 && s[5] === 1
+      }
+      const isOpaqueFull = (b) => Boolean(
+        b && b.boundingBox === 'block' && !b.transparent && isFullUnitCube(b) &&
+        !WATER_NAMES.has(b.name) && !WATERLIKE_NAMES.has(b.name) &&
+        !/glass|leaves|ice|slab|stairs|fence|wall|door|trapdoor|chest|barrel|bed|banner|carpet|snow|pane|bars|spawner|farmland|dirt_path|soul_sand|sculk_sensor|mud|honey_block|slime_block|hopper|cauldron|anvil|enchanting_table|end_portal_frame|lectern|composter|bell|lantern|chain|campfire|cake/.test(String(b.name || ''))
+      )
+      const cullHidden = safeRadius > 6 && !isOpaqueFull(bot.blockAt?.(new Vec3(anchor.x, anchor.y + 1, anchor.z), false))
       // At most 16,000 blocks and 594,441 cell probes (8 chunks, nine Y levels).
       // Visit horizontal rings near-to-far so dense worlds retain all nearby sides.
       scan: for (let ring = 0; ring <= safeRadius; ring += 1) {
@@ -956,8 +1032,20 @@ class BotManager {
             const along = ring ? edge % (ring * 2) - ring : 0
             const x = ring ? [along, ring, -along, -ring][side] : 0
             const z = ring ? [-ring, along, ring, -along][side] : 0
-            const block = bot.blockAt?.(new Vec3(anchor.x + x, anchor.y + y, anchor.z + z), false)
+            const bx = anchor.x + x, by = anchor.y + y, bz = anchor.z + z
+            const block = bot.blockAt?.(new Vec3(bx, by, bz), false)
             if (!block || block.name === 'air' || block.name === 'cave_air' || block.name === 'void_air') continue
+            // MoreCulling-style hidden-block culling: skip buried opaque cubes
+            // surrounded on all 6 faces by opaque cubes (unreachable by POV rays).
+            if (cullHidden && isOpaqueFull(block) &&
+                isOpaqueFull(bot.blockAt?.(new Vec3(bx + 1, by, bz), false)) &&
+                isOpaqueFull(bot.blockAt?.(new Vec3(bx - 1, by, bz), false)) &&
+                isOpaqueFull(bot.blockAt?.(new Vec3(bx, by + 1, bz), false)) &&
+                isOpaqueFull(bot.blockAt?.(new Vec3(bx, by - 1, bz), false)) &&
+                isOpaqueFull(bot.blockAt?.(new Vec3(bx, by, bz + 1), false)) &&
+                isOpaqueFull(bot.blockAt?.(new Vec3(bx, by, bz - 1), false))) {
+              continue
+            }
             blocks.push({ x: block.position.x, y: block.position.y, z: block.position.z, name: String(block.name).slice(0, 80), solid: block.boundingBox === 'block', water: WATER_NAMES.has(block.name) || WATERLIKE_NAMES.has(block.name), shapes: boundedBlockShapes(block), stateId: Number.isSafeInteger(block.stateId) ? block.stateId : null })
             if (blocks.length >= 16000) break scan
           }
@@ -1094,6 +1182,7 @@ class BotManager {
     if (action === 'activate-block') { validateVisibleBlock(bot, block); await bot.activateBlock(block); this.invalidateWorldSnapshot(id, session); return { position: point, block: block.name } }
     if (action === 'dig-block') { validateVisibleBlock(bot, block); return this.digWorldBlock(id, session, block, true) }
     if (action === 'walk-to') {
+      if (!bot.pathfinder && typeof bot.loadPlugin === 'function') bot.loadPlugin(pathfinder)
       if (!bot.pathfinder) throw new Error('Pathfinder is not loaded.')
       bot.pathfinder.setMovements(new Movements(bot))
       await bot.pathfinder.goto(new goals.GoalNear(point.x, point.y, point.z, Math.max(0, Math.min(Number(target.range) || 1, 8))))
@@ -1194,10 +1283,19 @@ class BotManager {
   async refreshChest(id) {
     const session = this.sessions.get(id)
     if (!session?.bot?.entity || session.depositing || session.inventoryAction || session.safetyPending || session.safetyBusy || session.bot.currentWindow) return
+    const pos = session.bot.entity.position
+    const range = normalizeAutoDepositRange(session.account.autoDepositRange)
+    const scanKey = pos ? `${Math.floor(pos.x)},${Math.floor(pos.y)},${Math.floor(pos.z)},${range},${session.worldBlockRevision || 0}` : ''
+    const willDeposit = Boolean(session.account.autoDepositToChest && shouldAutoDeposit(session, Date.now()))
+    if (scanKey && scanKey === session.lastChestScanKey && !willDeposit) return
     const block = findNearestChest(session.bot, session.account.autoDepositRange)
+    session.lastChestScanKey = scanKey
     session.nearestChest = block ? chestLocation(session.bot, block) : null
     this.emitTelemetry(id)
-    if (!session.account.autoDepositToChest || !block || !shouldAutoDeposit(session, Date.now())) return
+    if (!session.account.autoDepositToChest || !block || !willDeposit) return
+    // GrimAC/Carpet parity: never open/click a container while movement keys are held.
+    this.releaseOwner?.(id, 'antiAfk')
+    if (this.hasMovementClaims?.(session)) return
     const lockedSlots = lockedSlotSet(session.account)
     const items = (session.bot.inventory?.items?.() || []).filter((item) => !lockedSlots.has(Number(item.slot)))
     if (!items.length) return
@@ -1213,14 +1311,24 @@ class BotManager {
           return opened
         }))
         session.activeDepositContainer = chest
+        const openPauseMs = Math.max(0, Number(this.containerClickDelay?.()) || 0)
+        if (openPauseMs > 0) await scope.wait(() => delay(openPauseMs))
+        let clicks = 0
         for (const item of items) {
           scope.check()
-          if (session.safetyPending || !isDepositActive(session, depositRevision)) break
+          if (session.safetyPending || !isDepositActive(session, depositRevision) || this.hasMovementClaims?.(session)) break
           const slot = Number(item.slot)
           if (lockedSlotSet(session.account).has(slot)) continue
           const current = session.bot.inventory?.slots?.[slot]
           if (!current) continue
+          if (clicks > 0) {
+            const clickPauseMs = Math.max(0, Number(this.containerClickDelay?.()) || 0)
+            if (clickPauseMs > 0) await scope.wait(() => delay(clickPauseMs))
+            scope.check()
+            if (session.safetyPending || !isDepositActive(session, depositRevision) || this.hasMovementClaims?.(session)) break
+          }
           deposited += await scope.wait(() => transferPlayerSlot(session.bot, chest, slot, current.count))
+          clicks += 1
         }
         if (deposited > 0) {
           session.lastDepositAt = Date.now()
@@ -1538,12 +1646,14 @@ class BotManager {
 
   runAntiAfkCycle(id) {
     const session = this.sessions.get(id)
-    if (!session?.bot?.entity) return
+    if (!session?.bot?.entity || session.depositing) return
     // A macro holding movement keeps the keys; the next cycle resumes once it lets go.
     if (this.macroHoldsMovement(session)) return
     const { bot } = session
     const settings = session.antiAfkSettings
-    const duration = Math.round(settings.duration * 1000)
+    const baseDuration = Math.round(settings.duration * 1000)
+    const jittered = Math.round((baseDuration * (0.8 + this.random() * 0.4)) / 50) * 50
+    const duration = Math.max(100, jittered || baseDuration)
     const actions = [
       settings.jump && 'jump',
       settings.look && 'look',
@@ -1559,9 +1669,7 @@ class BotManager {
       try { bot.swingArm('right') } catch {}
     }
     if (action === 'look') {
-      const direction = this.random() < 0.5 ? -1 : 1
-      const radians = settings.lookDegrees * Math.PI / 180
-      bot.look(bot.entity.yaw + direction * radians, bot.entity.pitch, true).catch(() => {})
+      this.smoothAntiAfkLook(session, settings.lookDegrees)
     }
     if (action === 'walk') {
       const control = session.antiAfkWalkForward === false ? 'back' : 'forward'
@@ -1600,15 +1708,63 @@ class BotManager {
     check()
   }
 
+  smoothAntiAfkLook(session, lookDegrees) {
+    const { bot } = session
+    if (!bot?.entity || typeof bot.look !== 'function') return
+    const direction = this.random() < 0.5 ? -1 : 1
+    const scale = 0.85 + this.random() * 0.3
+    const totalYaw = direction * (Number(lookDegrees) || 20) * scale * (Math.PI / 180)
+    const pitchDriftDeg = (this.random() * 4 - 2) // subtle +/-2 deg natural pitch drift
+    const totalPitch = pitchDriftDeg * (Math.PI / 180)
+    const steps = 3 + Math.floor(this.random() * 3) // 3..5 ticks (150..250ms)
+    const startYaw = Number(bot.entity.yaw) || 0
+    const startPitch = Number(bot.entity.pitch) || 0
+    let appliedYaw = 0
+    let appliedPitch = 0
+    let step = 0
+    const advance = () => {
+      if (this.sessions.get(session.account.id) !== session || !bot?.entity) return
+      step += 1
+      const t = step / steps
+      // Smoothstep ease-in-out curve
+      const eased = t * t * (3 - 2 * t)
+      const dy = quantizeLookDelta(totalYaw * eased - appliedYaw)
+      const dp = quantizeLookDelta(totalPitch * eased - appliedPitch)
+      appliedYaw += dy
+      appliedPitch += dp
+      const nextPitch = Math.max(-1.45, Math.min(1.45, startPitch + appliedPitch))
+      try { Promise.resolve(bot.look(startYaw + appliedYaw, nextPitch, true)).catch(() => {}) } catch {}
+      if (step < steps) {
+        const timer = this.scheduleAntiAfkTimer(() => {
+          session.antiAfkActionTimers.delete(timer)
+          advance()
+        }, 50)
+        session.antiAfkActionTimers.add(timer)
+      }
+    }
+    advance()
+  }
+
   temporarilyEnablePhysics(session, duration) {
     if (!session || session.account.environmentalMovement !== false) return
     if (session.physicsRestoreTimer) this.clearAntiAfkTimer(session.physicsRestoreTimer)
     session.bot.physicsEnabled = true
-    session.physicsRestoreTimer = this.scheduleAntiAfkTimer(() => {
+    const maxWaitAt = Date.now() + Math.max(duration, 0) + 2000
+    const checkSettle = () => {
       session.physicsRestoreTimer = null
-      const stillIdle = !this.hasMovementClaims(session)
-      if (stillIdle && this.sessions.get(session.account.id) === session && session.account.environmentalMovement === false) session.bot.physicsEnabled = false
-    }, duration)
+      if (this.sessions.get(session.account.id) !== session || session.account.environmentalMovement !== false) return
+      if (this.hasMovementClaims(session)) return
+      const entity = session.bot?.entity
+      const vel = entity?.velocity
+      const airborne = entity && entity.onGround === false
+      const moving = vel && (Math.hypot(Number(vel.x) || 0, Number(vel.z) || 0) >= 0.005 || Math.abs(Number(vel.y) || 0) >= 0.08)
+      if ((airborne || moving) && Date.now() < maxWaitAt) {
+        session.physicsRestoreTimer = this.scheduleAntiAfkTimer(checkSettle, 100)
+        return
+      }
+      session.bot.physicsEnabled = false
+    }
+    session.physicsRestoreTimer = this.scheduleAntiAfkTimer(checkSettle, duration)
   }
 
   setEnvironmentalMovement(id, enabled) {
@@ -1660,6 +1816,8 @@ class BotManager {
     if (session.antiAfkTimer) this.clearAntiAfkTimer(session.antiAfkTimer)
     if (session.antiAfkChatTimer) this.clearAntiAfkTimer(session.antiAfkChatTimer)
     if (session.telemetryTimer) clearInterval(session.telemetryTimer)
+    if (session.telemetryThrottleTimer) clearTimeout(session.telemetryThrottleTimer)
+    if (session.viewDistanceDecayTimer) clearTimeout(session.viewDistanceDecayTimer)
     if (session.chestScanTimer) clearInterval(session.chestScanTimer)
     if (session.connectionTimer) this.clearNetworkTimer(session.connectionTimer)
     if (session.reconnectResetTimer) this.clearNetworkTimer(session.reconnectResetTimer)
@@ -1672,6 +1830,8 @@ class BotManager {
     this.clearServerChangeRetry(session.account.id, session)
     session.antiAfkTimer = null
     session.telemetryTimer = null
+    session.telemetryThrottleTimer = null
+    session.viewDistanceDecayTimer = null
     session.chestScanTimer = null
     session.connectionTimer = null
     session.reconnectResetTimer = null

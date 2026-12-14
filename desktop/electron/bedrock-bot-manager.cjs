@@ -53,7 +53,7 @@ class BedrockBotManager {
       onMsaCode: (code) => this.emit('login-code', account.id, normalizeLoginCode(code))
     })
     const session = { client, account: { ...account }, ready: false, closing: false, runtimeEntityId: null, position: null, yaw: 0, pitch: 0, health: 20, food: 20, saturation: 5, players: new Map(), inventory: [], itemNames: new Map(), itemLocks: new Set(), forms: new Map(), lastForm: null, lastTelemetry: '', disconnectReason: '', connectTimer: null, resetTimer: null }
-    Object.assign(session, { movementTimer: null, tick: 0n, inputClaims: new Map(), previousInputs: {}, jumpArc: null, swingTicks: 0, handledTeleport: false, lastMovement: null, rawInventory: [], selectedHotbarSlot: 0, inventoryQueue: Promise.resolve(), nextRequestId: -1, pendingRequest: null, inventoryUncertain: false, antiAfkTimer: null, antiAfkActionTimers: new Set(), manualControlTimers: new Map() })
+    Object.assign(session, { movementTimer: null, tick: 0n, inputClaims: new Map(), previousInputs: {}, jumpArc: null, swingTicks: 0, handledTeleport: false, lastMovement: null, rawInventory: [], selectedHotbarSlot: 0, inventoryQueue: Promise.resolve(), nextRequestId: -1, pendingRequest: null, inventoryUncertain: false, inventoryRefreshTimer: null, antiAfkTimer: null, antiAfkActionTimers: new Set(), manualControlTimers: new Map() })
     this.sessions.set(account.id, session)
     const timeoutSeconds = bound(account.connectTimeoutSeconds, 5, 300, 60)
     session.connectTimer = this.timers.setTimeout(() => { if (!session.ready && this.sessions.get(account.id) === session) { session.disconnectReason = `Connection timed out after ${timeoutSeconds}s`; try { client.close() } catch {} } }, timeoutSeconds * 1000)
@@ -172,7 +172,13 @@ class BedrockBotManager {
       if (slot < 0) return
       session.rawInventory[Number(packet.slot)] = packet.item
       this.refreshInventory(account.id, session)
-      this.emitTelemetry(account.id)
+      if (!session.inventoryRefreshTimer) {
+        session.inventoryRefreshTimer = this.timers.setTimeout(() => {
+          session.inventoryRefreshTimer = null
+          if (this.sessions.get(account.id) !== session || session.closing) return
+          this.emitTelemetry(account.id)
+        }, 50)
+      }
     })
     client.on('item_stack_response', (packet) => this.handleStackResponse(account.id, session, packet))
     client.on('modal_form_request', (packet) => this.openForm(account.id, session, packet))
@@ -199,7 +205,7 @@ class BedrockBotManager {
   clearSessionTimers(session) {
     session.ready = false
     if (session.pendingRequest) { const pending = session.pendingRequest; session.pendingRequest = null; this.timers.clearTimeout(pending.timer); pending.reject(new Error('Bedrock connection closed.')) }
-    for (const name of ['connectTimer', 'resetTimer', 'joinTimer', 'respawnTimer', 'movementTimer', 'antiAfkTimer', 'depositTimer']) {
+    for (const name of ['connectTimer', 'resetTimer', 'joinTimer', 'respawnTimer', 'movementTimer', 'inventoryRefreshTimer', 'antiAfkTimer', 'depositTimer']) {
       if (session[name] != null) this.timers.clearTimeout(session[name])
       session[name] = null
     }
