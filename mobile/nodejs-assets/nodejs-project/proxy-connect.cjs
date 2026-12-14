@@ -1,5 +1,6 @@
 const net = require('node:net')
 const { SocksClient } = require('socks')
+const { tuneGameSocket } = require('./packet-filter.cjs')
 
 function createProxyConnect(proxy, destination) {
   if (!proxy?.enabled) return undefined
@@ -21,6 +22,7 @@ function connectSocks(client, proxy, destination) {
     destination,
     timeout: 15_000
   }).then(({ socket }) => {
+    tuneGameSocket(socket)
     client.setSocket(socket)
     client.emit('connect')
   }).catch((error) => client.emit('error', proxyError(error)))
@@ -65,6 +67,7 @@ function connectHttp(client, proxy, destination) {
     const remaining = response.subarray(headerEnd + 4)
     cleanup()
     if (remaining.length) socket.unshift(remaining)
+    tuneGameSocket(socket)
     client.setSocket(socket)
     client.emit('connect')
   }
