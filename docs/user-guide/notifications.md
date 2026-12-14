@@ -49,7 +49,7 @@ Each Discord or Telegram channel can subscribe to any combination of these event
 
 ## Privacy and security notes
 
-- **Encrypted at rest**: Webhook URLs and Telegram bot tokens are encrypted locally using Electron `safeStorage` (Windows credential protection) and are only decrypted in memory when sending.
+- **Encrypted at rest**: Webhook URLs and Telegram bot tokens are encrypted locally using Electron `safeStorage` (Windows credential protection or macOS Keychain) and are only decrypted in memory when sending.
 - **Redacted everywhere**: Every log line, error message, diagnostic report, and profile export passes through `redactSecrets()`, replacing any webhook URL or bot token with `[redacted]`.
 - **No emails transmitted**: Outbound alert payloads include only your profile/Minecraft display name, server hostname, event kind, and plain-text summary — never your Microsoft account email address, tokens, or proxy credentials.
 - **Strict host allowlist**: Outbound requests are restricted to HTTPS on `discord.com` (`discordapp.com`, `canary.discord.com`, `ptb.discord.com`) and `api.telegram.org` with redirects disabled.

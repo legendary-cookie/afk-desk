@@ -984,7 +984,7 @@ function validateProxy(input, existing, secretBox) {
   const p = String(input?.password || '')
   if (p) {
     if (p.length > 512 || /[\r\n]/.test(p)) throw new Error('Proxy password is invalid.')
-    if (!secretBox?.available?.()) throw new Error('Windows credential encryption is not available. Proxy password was not saved.')
+    if (!secretBox?.available?.()) throw new Error('Secure credential encryption is not available. Proxy password was not saved.')
     passwordEncrypted = secretBox.encrypt(p)
   }
   return { enabled, type, host, port, username, passwordEncrypted }

@@ -1,4 +1,4 @@
-const { app, BrowserWindow, ipcMain, shell, safeStorage, Notification, dialog, net, Tray, Menu } = require('electron')
+const { app, BrowserWindow, ipcMain, shell, safeStorage, Notification, dialog, net, Tray, Menu, nativeImage } = require('electron')
 const { fetchWithPolicy } = require('./net-policy.cjs')
 const { compareVersions, shouldCheck, makeBundle } = require('./support-tools.cjs')
 const path = require('node:path')
@@ -32,6 +32,7 @@ let core
 let tray = null
 let quitting = false
 let trayHintShown = false
+let startupReady = false
 // One copy of AFK Desk per user: a second copy would log the same startup accounts in
 // again (and kick the first). A second launch reopens the existing window instead.
 const isSecondInstance = !smokeTest && app.requestSingleInstanceLock?.() === false
@@ -305,7 +306,8 @@ app.whenReady().then(async () => {
     await syncEmbeddedServer(initialRemote)
   }
   registerIpc()
-  createWindow()
+  startupReady = true
+  showMainWindow()
   // AppCore handles startupConnectionDelay(settings, index) and profile defaults:
   // lockedInventorySlots:, autoDepositToChest: input?.autoDepositToChest === true, autoDepositRange:,
   // messageDelay: input?.messageDelay == null ? 6 : 0, environmentalMovement: input?.environmentalMovement !== false
@@ -320,10 +322,11 @@ app.on('window-all-closed', () => {
   // In background mode the window is destroyed (freeing its renderer and GPU memory)
   // while bots keep running here; the tray reopens it or quits.
   if (keepRunningInBackground()) return
-  if (process.platform !== 'darwin') app.quit()
+  app.quit()
 })
 
 app.on('second-instance', () => showMainWindow())
+app.on('activate', () => showMainWindow())
 
 function keepRunningInBackground() {
   if (smokeTest || quitting || !core) return false
@@ -331,7 +334,7 @@ function keepRunningInBackground() {
 }
 
 function showMainWindow() {
-  if (!core) return
+  if (!core || !startupReady) return
   if (mainWindow && !mainWindow.isDestroyed()) {
     if (mainWindow.isMinimized()) mainWindow.restore()
     mainWindow.show()
@@ -341,9 +344,18 @@ function showMainWindow() {
   createWindow()
 }
 
+function trayIcon() {
+  const file = path.join(__dirname, '..', 'assets', process.platform === 'win32' ? 'afk-desk.ico' : 'afk-desk-icon.png')
+  if (process.platform === 'darwin' && nativeImage?.createFromPath) {
+    const image = nativeImage.createFromPath(file)
+    if (image && !image.isEmpty?.()) return image.resize({ width: 18, height: 18 })
+  }
+  return file
+}
+
 function showTray() {
   if (!tray) {
-    tray = new Tray(path.join(__dirname, '..', 'assets', process.platform === 'win32' ? 'afk-desk.ico' : 'afk-desk-icon.png'))
+    tray = new Tray(trayIcon())
     tray.setToolTip('AFK Desk: bots are running')
     tray.setContextMenu(Menu.buildFromTemplate([
       { label: 'Open AFK Desk', click: () => showMainWindow() },

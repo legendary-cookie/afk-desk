@@ -8,11 +8,11 @@ const os = require('node:os')
 const dgram = require('node:dgram')
 const bedrock = require('bedrock-protocol')
 const JsRaknetClient = require('jsp-raknet').Client
+const JsRaknetServer = require('jsp-raknet').Server
 const OpenConnectionRequest1 = require('jsp-raknet/js/protocol/OpenConnectionRequest1').default
-const { BedrockBotManager, bedrockCapabilities } = require('../electron/bedrock-bot-manager.cjs')
+const { RakClient: RakJsClient } = require('bedrock-protocol/src/rak')('jsp-raknet')
+const { BedrockBotManager, bedrockCapabilities, raknetBackend } = require('../electron/bedrock-bot-manager.cjs')
 const { startGamePacket } = require('../test-fixtures/bedrock/start-game.cjs')
-let nativeRaknetAvailable = true
-try { require('raknet-native') } catch { nativeRaknetAvailable = false }
 
 class Timers {
   constructor () { this.items = []; this.id = 0 }
@@ -138,11 +138,44 @@ test('keeps Phase 1 capabilities (movement is extended by Phase 2)', () => {
   assert.equal(capabilities.movement, 'stationary') // Phase 2; walking still unsupported
 })
 
-test('offline Bedrock server and client exchange spawn, text, chat, and disconnect', { timeout: 25_000, skip: nativeRaknetAvailable ? false : 'raknet-native is unavailable; loopback requires the native backend' }, async (t) => {
+test('uses patched jsp-raknet on macOS to avoid raknet-native SIGTRAP', () => {
+  assert.equal(raknetBackend('darwin'), 'jsp-raknet')
+})
+
+test('jsp-raknet RakClient negotiates RakNet protocol 11 for 1.19.30+ and 10 for older versions', { timeout: 10_000 }, async (t) => {
+  const legacyClient = new RakJsClient({ host: '127.0.0.1', port: 19132, useWorkers: false }, { versionGreaterThanOrEqualTo: () => false })
+  assert.equal(legacyClient.protocolVersion, 10)
+
+  const probe = dgram.createSocket('udp4')
+  await new Promise((resolve, reject) => { probe.once('error', reject); probe.bind(0, '127.0.0.1', resolve) })
+  const port = probe.address().port
+  await new Promise((resolve) => probe.close(resolve))
+
+  const server = new JsRaknetServer('127.0.0.1', port, {}, { protocolVersion: 11 })
+  await server.listen()
+  const rakClient = new RakJsClient({ host: '127.0.0.1', port, useWorkers: false }, { versionGreaterThanOrEqualTo: (v) => v === '1.19.30' })
+  t.after(async () => {
+    try { rakClient.close() } catch {}
+    server.close()
+    await new Promise((resolve) => setTimeout(resolve, 150))
+  })
+
+  const connected = new Promise((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error(`RakJsClient protocolVersion=${rakClient.raknet?.protocolVersion} timed out`)), 3_000)
+    rakClient.onConnected = () => { clearTimeout(timer); resolve() }
+    rakClient.onCloseConnection = (reason) => { clearTimeout(timer); reject(new Error(`closed: ${reason}`)) }
+  })
+  await rakClient.connect()
+  assert.equal(rakClient.raknet.protocolVersion, 11)
+  await connected
+})
+
+test('offline Bedrock server and client exchange spawn, text, chat, and disconnect', { timeout: 25_000 }, async (t) => {
+  const backend = raknetBackend()
   const probe = dgram.createSocket('udp4')
   await new Promise((resolve, reject) => { probe.once('error', reject); probe.bind(0, '127.0.0.1', resolve) })
   const port = probe.address().port; await new Promise((resolve) => probe.close(resolve))
-  const server = bedrock.createServer({ host: '127.0.0.1', port, version: '1.16.201', offline: true, raknetBackend: 'raknet-native', conLog: () => {} })
+  const server = bedrock.createServer({ host: '127.0.0.1', port, version: '1.16.201', offline: true, raknetBackend: backend, useRaknetWorkers: false, conLog: () => {} })
   let client; let serverPlayer; let gotStart = false; let gotMessage = false; let gotChat = false; let disconnected = false
   const complete = new Promise((resolve, reject) => {
     const timer = setTimeout(() => reject(new Error(`loopback timeout: ${JSON.stringify({ gotStart, gotMessage, gotChat, disconnected })}`)), 20_000)
@@ -156,7 +189,7 @@ test('offline Bedrock server and client exchange spawn, text, chat, and disconne
       })
       player.on('text', (packet) => { if (packet.message === 'client says hi') { gotChat = true; player.disconnect('test complete'); check() } })
     })
-    client = bedrock.createClient({ host: '127.0.0.1', port, username: 'Loopback', version: '1.16.201', offline: true, skipPing: true, raknetBackend: 'raknet-native', connectTimeout: 8_000, conLog: null })
+    client = bedrock.createClient({ host: '127.0.0.1', port, username: 'Loopback', version: '1.16.201', offline: true, skipPing: true, raknetBackend: backend, useRaknetWorkers: false, connectTimeout: 8_000, conLog: null })
     client.on('start_game', () => { gotStart = true; check() })
     client.on('text', (packet) => { if (packet.message === 'loopback ready') { gotMessage = true; check() } })
     client.on('spawn', () => client.queue('text', { type: 'chat', needs_translation: false, source_name: 'Loopback', xuid: '', platform_chat_id: '', filtered_message: '', message: 'client says hi' }))
