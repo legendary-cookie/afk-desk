@@ -48,8 +48,12 @@ function installMovementPacketCompatibility(bot) {
       }
     }
     if (['position', 'look', 'position_look'].includes(name)) {
-      const previous = bot.__afkDeskMovementTrace?.lastSent
-      const recent = bot.__afkDeskMovementTrace?.recent || []
+      let trace = bot.__afkDeskMovementTrace
+      if (!trace) {
+        trace = { lastSent: null, recent: [] }
+        bot.__afkDeskMovementTrace = trace
+      }
+      const previous = trace.lastSent
       const sent = {
         packet: name,
         at: Date.now(),
@@ -63,10 +67,9 @@ function installMovementPacketCompatibility(bot) {
           ? payload.flags.hasHorizontalCollision === true
           : null
       }
-      bot.__afkDeskMovementTrace = {
-        lastSent: sent,
-        recent: [...recent, sent].slice(-20)
-      }
+      trace.lastSent = sent
+      if (trace.recent.length >= 20) trace.recent.shift()
+      trace.recent.push(sent)
     }
     return write(name, payload)
   }
@@ -86,7 +89,12 @@ function installModernPlayerInputCompatibility(bot) {
     if (!setControlState) return
     bot.setControlState = (control, state) => {
       const result = setControlState(control, state)
-      sendCurrentInput()
+      // On real connections with active physics and loaded chunks, patched Mineflayer
+      // physics emits player_input at the 20Hz tick boundary right before position/tick_end.
+      // Send immediately when physics is absent/paused or the current chunk is unloaded.
+      if (!bot.physics || !bot.physicsEnabled || !bot.entity?.position || bot.blockAt?.(bot.entity.position) == null) {
+        sendCurrentInput()
+      }
       return result
     }
   }
@@ -111,6 +119,14 @@ function currentPlayerInput(bot, overrides = {}) {
     shift: active('sneak'),
     sprint: active('sprint')
   }
+}
+
+function quantizeLookDelta(deltaRadians, sensitivity = 0.5) {
+  if (!Number.isFinite(deltaRadians) || deltaRadians === 0) return 0
+  const sens = Math.max(0.05, Math.min(1, Number(sensitivity) || 0.5))
+  const f = sens * 0.6 + 0.2
+  const gcdRad = (f * f * f * 8 * 0.15) * (Math.PI / 180)
+  return Math.round(deltaRadians / gcdRad) * gcdRad
 }
 
 function roundDiagnostic(value) {
@@ -199,6 +215,7 @@ module.exports = {
   CONFIGURATION_PACKET_NAMES,
   installMovementPacketCompatibility,
   installModernPlayerInputCompatibility,
+  quantizeLookDelta,
   roundDiagnostic,
   vectorSnapshot,
   vectorDelta,
