@@ -4,10 +4,11 @@ const { isWithinSchedule, deferSafety, installSafety } = require('./safety.cjs')
 const path = require('node:path')
 const { profilePath } = require('./profile-path.cjs')
 const { applyProtocolFixes } = require('./protocol-fixes.cjs')
+const { installPacketFilter, tuneGameSocket } = require('./packet-filter.cjs')
 const { createProxyConnect } = require('./proxy-connect.cjs')
 const { ResourcePackLoader, normalizePackEvent, PACK_POLICY_ERROR } = require('./resource-pack.cjs')
 const { normalizeVersionSelection } = require('./version-support.cjs')
-const { installMovementPacketCompatibility, installModernPlayerInputCompatibility } = require('./movement-compatibility.cjs')
+const { installMovementPacketCompatibility, installModernPlayerInputCompatibility, quantizeLookDelta } = require('./movement-compatibility.cjs')
 applyProtocolFixes()
 const mineflayer = require('mineflayer')
 
@@ -15,6 +16,8 @@ const CONTAINER_NAMES = new Set(['chest', 'trapped_chest', 'barrel'])
 const DEFAULT_AUTO_DEPOSIT_RANGE = 5
 const MAX_AUTO_DEPOSIT_RANGE = 16
 const CONTAINER_SCAN_INTERVAL = 5000
+const TELEMETRY_COALESCE_MS = 250
+const MOBILE_VIEW_DISTANCE = 2
 const STABLE_SESSION_MS = 60_000
 const CONNECTION_TIMEOUT_MS = 120_000
 const AUTOMATIC_SWITCH_COOLDOWN_MS = 60_000
@@ -74,6 +77,7 @@ class BotManager {
       profilesFolder,
       connect: createProxyConnect(account.proxy, { host: account.host, port: Number(account.port) || 25565 }),
       hideErrors: true,
+      viewDistance: MOBILE_VIEW_DISTANCE,
       onMsaCode: (code) => {
         if (session && this.sessions.get(account.id) !== session) return
         loginCodeRequested = true
@@ -81,11 +85,14 @@ class BotManager {
         this.emit('login-code', account.id, normalizeLoginCode(code))
       }
     })
+    installPacketFilter(bot._client)
+    tuneGameSocket(bot._client?.socket)
+    bot._client?.on?.('connect', () => tuneGameSocket(bot._client?.socket))
     installMovementPacketCompatibility(bot)
     installModernPlayerInputCompatibility(bot)
 
     session = {
-      bot, account: { ...account }, antiAfkTimer: null, jumpTimer: null, telemetryTimer: null,
+      bot, account: { ...account }, antiAfkTimer: null, jumpTimer: null, lookTimers: new Set(), telemetryTimer: null, telemetryThrottleTimer: null,
       containerScanTimer: null, messageTimers: new Set(), upcomingMessages: new Map(), ready: false, switching: false,
       joinMessageSent: false, identityKey: '', telemetryKey: '', nearestChest: null,
       inputClaims: new Map(), depositing: false, depositRevision: 0, activeDepositContainer: null,
@@ -104,7 +111,7 @@ class BotManager {
       this.armConnectionWatchdog(account.id, session, CONNECTION_TIMEOUT_MS)
       bot._client.write('settings', {
         locale: 'en_us',
-        viewDistance: 3,
+        viewDistance: MOBILE_VIEW_DISTANCE,
         chatFlags: 0,
         chatColors: true,
         skinParts: 127,
@@ -163,11 +170,24 @@ class BotManager {
     }
 
     const emitTelemetry = () => {
+      if (session.telemetryThrottleTimer) {
+        clearTimeout(session.telemetryThrottleTimer)
+        session.telemetryThrottleTimer = null
+      }
       if (this.sessions.get(account.id) !== session) return
       this.emitTelemetry(account.id)
     }
 
-    hud.installHud(bot, emitTelemetry)
+    const scheduleTelemetry = () => {
+      if (session.telemetryThrottleTimer || this.sessions.get(account.id) !== session) return
+      session.telemetryThrottleTimer = setTimeout(() => {
+        session.telemetryThrottleTimer = null
+        emitTelemetry()
+      }, TELEMETRY_COALESCE_MS)
+      session.telemetryThrottleTimer.unref?.()
+    }
+
+    hud.installHud(bot, scheduleTelemetry)
     const requestRejoin = () => this.requestServerChange(account.id, session)
     for (const packet of ['login', 'respawn']) bot._client?.on?.(packet, requestRejoin)
     // Tab-list and scoreboard text change constantly (player counts, TPS) and are not a server switch.
@@ -728,10 +748,37 @@ class BotManager {
     const interval = Math.max(15, Math.min(Number(seconds) || 45, 3600)) * 1000
     session.antiAfkTimer = setInterval(() => {
       const bot = session.bot
-      if (!bot.entity) return
+      if (!bot.entity || session.depositing) return
       bot.setControlState('jump', true)
-      session.jumpTimer = setTimeout(() => bot.setControlState('jump', false), 250)
-      bot.look(bot.entity.yaw + 0.2, bot.entity.pitch, true).catch(() => {})
+      const holdMs = 200 + Math.round(Math.random() * 150)
+      session.jumpTimer = setTimeout(() => {
+        if (this.sessions.get(id) === session) bot.setControlState('jump', false)
+      }, holdMs)
+      // Smooth 3-4 tick GCD-quantized look with subtle pitch drift
+      const dir = Math.random() < 0.5 ? -1 : 1
+      const totalYaw = dir * (0.15 + Math.random() * 0.15)
+      const totalPitch = (Math.random() * 4 - 2) * (Math.PI / 180)
+      const steps = 3 + Math.floor(Math.random() * 2)
+      const startYaw = Number(bot.entity.yaw) || 0
+      const startPitch = Number(bot.entity.pitch) || 0
+      let appliedYaw = 0
+      let appliedPitch = 0
+      let step = 0
+      const advance = () => {
+        if (this.sessions.get(id) !== session || !bot.entity) return
+        step += 1
+        const t = step / steps
+        const eased = t * t * (3 - 2 * t)
+        appliedYaw += quantizeLookDelta(totalYaw * eased - appliedYaw)
+        appliedPitch += quantizeLookDelta(totalPitch * eased - appliedPitch)
+        const nextPitch = Math.max(-1.45, Math.min(1.45, startPitch + appliedPitch))
+        bot.look(startYaw + appliedYaw, nextPitch, true).catch(() => {})
+        if (step < steps) {
+          const timer = setTimeout(() => { session.lookTimers?.delete(timer); advance() }, 50)
+          session.lookTimers?.add(timer)
+        }
+      }
+      advance()
     }, interval)
   }
 
@@ -752,8 +799,11 @@ class BotManager {
     session.activeDepositContainer = null
     if (session.antiAfkTimer) clearInterval(session.antiAfkTimer)
     if (session.jumpTimer) clearTimeout(session.jumpTimer)
+    for (const timer of session.lookTimers || []) clearTimeout(timer)
+    session.lookTimers?.clear()
     if (session.antiAfkChatTimer) clearInterval(session.antiAfkChatTimer)
     if (session.telemetryTimer) clearInterval(session.telemetryTimer)
+    if (session.telemetryThrottleTimer) clearTimeout(session.telemetryThrottleTimer)
     if (session.containerScanTimer) clearInterval(session.containerScanTimer)
     for (const timer of session.messageTimers || []) clearTimeout(timer)
     session.messageTimers?.clear()
@@ -762,6 +812,7 @@ class BotManager {
     session.antiAfkTimer = null
     session.jumpTimer = null
     session.telemetryTimer = null
+    session.telemetryThrottleTimer = null
     session.containerScanTimer = null
   }
 

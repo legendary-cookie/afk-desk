@@ -1,6 +1,6 @@
 {
   "name": "afkdesk",
-  "version": "0.11.0-beta.6",
+  "version": "0.11.0-beta.7",
   "description": "A simple, local-first Minecraft AFK desktop client",
   "main": "electron/main.cjs",
   "bin": {
@@ -47,6 +47,7 @@
     }
   },
   "devDependencies": {
+    "@electron/asar": "^4.3.4",
     "electron": "^43.8.3",
     "electron-builder": "^26.0.12",
     "patch-package": "8.0.1",
@@ -73,7 +74,10 @@
       "artifactName": "AFK-Desk-Setup-${version}.${ext}"
     },
     "mac": {
-      "target": ["dmg", "zip"],
+      "target": [
+        "dmg",
+        "zip"
+      ],
       "icon": "assets/afk-desk.icns",
       "category": "public.app-category.utilities",
       "artifactName": "AFK-Desk-${version}-${arch}.${ext}"

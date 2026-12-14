@@ -81,7 +81,7 @@ function installHud(bot, changed) {
   bot._client?.on?.('scoreboard_display_objective', p => { if (p.position === 1 || p.position === 'sidebar') { bot.__hud.sidebarName = p.name || null; setImmediate(changed) } })
   bot.on('entityEffect', (entity, effect) => { if (!bot.entity || entity?.id !== bot.entity.id) return; effects.set(effect.id, { ...effect, expires: effect.duration < 0 || effect.duration >= 2147483647 ? null : Date.now() + Math.max(0,effect.duration) * 50 }); changed() })
   bot.on('entityEffectEnd', (entity, effect) => { if (!bot.entity || entity?.id !== bot.entity.id) return; effects.delete(effect.id); changed() })
-  for (const event of ['scoreboardCreated','scoreboardDeleted','scoreboardTitleChanged','scoreboardPosition','scoreUpdated','scoreRemoved','teamCreated','teamRemoved','teamUpdated','teamMemberAdded','teamMemberRemoved','bossBarCreated','bossBarDeleted','bossBarUpdated']) bot.on(event, () => setImmediate(changed))
+  for (const event of ['scoreboardCreated','scoreboardDeleted','scoreboardTitleChanged','scoreboardPosition','scoreUpdated','scoreRemoved','teamCreated','teamRemoved','teamUpdated','teamMemberAdded','teamMemberRemoved']) bot.on(event, () => setImmediate(changed))
 }
 function snapshot(bot, now = Date.now()) {
   const selected = bot?.__hud?.sidebarName

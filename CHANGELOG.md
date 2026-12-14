@@ -2,7 +2,7 @@
 
 For the complete desktop history from 0.1.0 onward, including source tags, installers, and comparisons, see [HISTORY.md](HISTORY.md).
 
-## Unreleased
+## Desktop and Android 0.11.0-beta.7 — 2026-12-14
 
 ### Added
 
@@ -10,16 +10,16 @@ For the complete desktop history from 0.1.0 onward, including source tags, insta
 
 ### Changed
 
-- Desktop & Server: Fabric/Krypton/Lithium/FerriteCore-inspired network, CPU, and memory optimizations:
-  - Pre-deserialization VarInt play-packet filter (`desktop/electron/packet-filter.cjs`) drops cosmetic audio, particle, light-update, recipe-book, advancement, animation, map, and statistics packets before ProtoDef runs, and removes the wildcard `packet` listener.
+- Desktop, Server & Mobile (Android/iOS engine): Fabric/Krypton/Lithium/FerriteCore-inspired network, CPU, and memory optimizations:
+  - Pre-deserialization VarInt play-packet filter (`packet-filter.cjs`) drops cosmetic audio, particle, light-update, recipe-book, advancement, animation, map, and statistics packets before ProtoDef runs, and removes the wildcard `packet` listener.
   - Enabled `TCP_NODELAY` and 30s TCP keepalive on direct and SOCKS5/HTTP proxy game sockets.
-  - Idle AFK bots default to `viewDistance: 2` (25 chunk columns vs 169) and dynamically elevate to `6–12` when POV or minimap snapshots are requested, decaying back after 60s idle (measured 5-bot benchmark: 845 → 125 chunks held, 20.4 → 11.7 MB heap, 14.9 → 2.3 MB ArrayBuffers).
+  - Idle AFK bots default to `viewDistance: 2` (25 chunk columns vs 169 on desktop / 625 on mobile) and dynamically elevate to `6–12` on desktop when POV or minimap snapshots are requested, decaying back after 60s idle (measured 5-bot desktop benchmark: 845 → 125 chunks held, 20.4 → 11.7 MB heap, 14.9 → 2.3 MB ArrayBuffers).
   - Shared single 10ms physics scheduler across all bots (`patches/mineflayer+4.37.1.patch`), coalesced HUD/inventory/Bedrock telemetry updates, dirty-gated chest scans, lazy `mineflayer-pathfinder` loading, in-place movement trace buffer, minimized/hidden window telemetry IPC culling, reused idle-reaped offscreen inventory-alert window, and in-memory gzip/ETag static caching + scoped WS frame reuse in `http-server.cjs`.
   - VMP-style cosmetic entity packet shedding (`entity_head_rotation`, `entity_look`, `entity_equipment`, `collect`) and MoreCulling hidden-block culling on multi-chunk `worldSnapshot` calls (cut radius-32 flat-terrain snapshot payload by 73.6%: 16,000 → 4,225 blocks, ~1,600 KB → 422.5 KB).
 
 ### Fixed
 
-- Desktop: Horizon & GrimAC/Carpet-inspired vanilla movement & timing fidelity improvements:
+- Desktop & Mobile (Android/iOS engine): Horizon & GrimAC/Carpet-inspired vanilla movement & timing fidelity improvements:
   - Capped `doPhysics()` to at most one physics tick per 10ms scheduler sample so GC/event-loop stalls never emit multi-packet 0ms catchup bursts.
   - Anti-AFK `look` now interpolates smoothly over 3–5 ticks with vanilla mouse-sensitivity GCD quantization and subtle pitch drift instead of snapping an exact integer angle in a single tick.
   - `temporarilyEnablePhysics` now waits for airborne or moving bots to land and settle before pausing physics when environmental movement is disabled.
