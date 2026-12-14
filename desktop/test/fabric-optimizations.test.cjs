@@ -191,3 +191,97 @@ test('temporarilyEnablePhysics waits until airborne bot lands before disabling p
   scheduled.shift().fn()
   assert.equal(session.bot.physicsEnabled, false)
 })
+
+test('VMP entity packet shedding drops cosmetic entity packets while keeping movement/knockback', () => {
+  const ids = ignoredPacketIdsForVersion('1.21.1')
+  const mappings = minecraftData('1.21.1').protocol.play.toClient.types.packet[1].find(f => f.name === 'name').type[1].mappings
+  const idOf = (name) => {
+    const entry = Object.entries(mappings).find(([, n]) => n === name)
+    return entry ? Number.parseInt(entry[0], entry[0].startsWith('0x') ? 16 : 10) : -1
+  }
+  for (const dropped of ['entity_head_rotation', 'entity_look', 'entity_equipment', 'spawn_entity_experience_orb', 'collect']) {
+    const id = idOf(dropped)
+    if (id >= 0) assert.equal(ids.has(id), true, `${dropped} should be shed`)
+  }
+  for (const kept of ['entity_velocity', 'rel_entity_move', 'entity_teleport', 'spawn_entity']) {
+    const id = idOf(kept)
+    if (id >= 0) assert.equal(ids.has(id), false, `${kept} must be kept`)
+  }
+})
+
+test('MoreCulling hides 6-neighbor-occluded solid blocks in multi-chunk worldSnapshot', () => {
+  const bot = Object.assign(new EventEmitter(), {
+    _client: new EventEmitter(),
+    settings: { viewDistance: 6 },
+    entity: { position: { x: 0, y: 64, z: 0, distanceTo: () => 0, offset: (dx, dy, dz) => ({ x: dx, y: 64 + dy, z: dz }) }, yaw: 0, pitch: 0 },
+    entities: {},
+    end() {},
+    quit() {},
+    setSettings() {},
+    // Flat terrain: y <= 63 is solid stone, y >= 64 is air
+    blockAt: (pos) => pos.y <= 63
+      ? { position: { x: pos.x, y: pos.y, z: pos.z }, name: 'stone', boundingBox: 'block', transparent: false, stateId: 1 }
+      : { position: { x: pos.x, y: pos.y, z: pos.z }, name: 'air', boundingBox: 'empty', transparent: true, stateId: 0 }
+  })
+  const manager = new BotManager({ profilesPath: 'profiles', emit: () => {}, createBot: () => bot })
+  manager.connect({ id: 'cull1', username: 'u', host: 'example.net', port: '25565' })
+  const snap = manager.worldSnapshot('cull1', 16)
+  // Radius 16 has 33x33 = 1089 surface blocks at y=63; buried y=60..62 (3267 blocks) must all be culled!
+  assert.equal(snap.blocks.length, 33 * 33)
+  assert.ok(snap.blocks.every(b => b.y === 63))
+  try { manager.disconnect('cull1') } catch {}
+})
+
+test('auto-deposit paces container clicks and skips while manual movement is held', async () => {
+  const { Vec3 } = require('vec3')
+  const clickTimes = []
+  const chestPos = new Vec3(1, 64, 0)
+  const bot = Object.assign(new EventEmitter(), {
+    _client: new EventEmitter(),
+    registry: { blocksByName: { chest: { id: 54 } } },
+    entity: { position: new Vec3(0, 64, 0) },
+    inventory: {
+      inventoryStart: 9,
+      slots: { 9: { slot: 9, type: 1, count: 16, name: 'stone' }, 10: { slot: 10, type: 2, count: 8, name: 'dirt' } },
+      items: () => [{ slot: 9, type: 1, count: 16, name: 'stone' }, { slot: 10, type: 2, count: 8, name: 'dirt' }]
+    },
+    world: { raycast: () => ({ position: chestPos }) },
+    findBlock: () => ({ name: 'chest', position: chestPos }),
+    blockAt: () => ({ name: 'chest', position: chestPos }),
+    openContainer: async () => {
+      const chestSlots = new Array(63).fill(null)
+      chestSlots[27] = { slot: 27, type: 1, count: 16, name: 'stone' }
+      chestSlots[28] = { slot: 28, type: 2, count: 8, name: 'dirt' }
+      return {
+        inventoryStart: 27,
+        inventoryEnd: 63,
+        slots: chestSlots,
+        deposit: async () => { clickTimes.push(Date.now()) },
+        close() {}
+      }
+    },
+    transfer: async () => { clickTimes.push(Date.now()) },
+    setControlState() {},
+    end() {},
+    quit() {}
+  })
+  const manager = new BotManager({
+    profilesPath: 'profiles',
+    emit: () => {},
+    createBot: () => bot,
+    containerClickDelay: () => 40
+  })
+  manager.connect({ id: 'dep1', username: 'u', host: 'example.net', port: '25565', autoDepositToChest: true, autoDepositMode: 'immediate', antiAfk: false })
+  const session = manager.sessions.get('dep1')
+  // Hold manual movement -> auto-deposit must defer
+  manager.claimInput('dep1', 'forward', 'manual')
+  await manager.refreshChest('dep1')
+  assert.equal(clickTimes.length, 0)
+  // Release movement -> auto-deposit runs with pacing between slots
+  manager.releaseInput('dep1', 'forward', 'manual')
+  session.lastChestScanKey = ''
+  await manager.refreshChest('dep1')
+  assert.equal(clickTimes.length, 2)
+  assert.ok(clickTimes[1] - clickTimes[0] >= 30, `expected paced clicks, got ${clickTimes[1] - clickTimes[0]}ms`)
+  try { manager.disconnect('dep1') } catch {}
+})

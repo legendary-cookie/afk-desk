@@ -80,7 +80,8 @@ class BotManager {
     appDataPath = resolveSystemAppData(process.env, path.dirname(profilesPath)),
     userProfile = require('node:os').homedir(),
     useLauncherPackCache = () => true,
-    viewDistance = () => IDLE_VIEW_DISTANCE
+    viewDistance = () => IDLE_VIEW_DISTANCE,
+    containerClickDelay = null
   }) {
     this.profilesPath = profilesPath
     this.secretBox = secretBox
@@ -95,6 +96,9 @@ class BotManager {
     this.random = random
     this.diagnose = diagnose
     this.viewDistance = typeof viewDistance === 'function' ? viewDistance : () => IDLE_VIEW_DISTANCE
+    this.containerClickDelay = typeof containerClickDelay === 'function'
+      ? containerClickDelay
+      : () => 75 + Math.round(this.random() * 85)
     this.useLauncherPackCache = typeof useLauncherPackCache === 'function' ? useLauncherPackCache : () => useLauncherPackCache !== false
     this.resourcePackLoader = resourcePackLoader || new ResourcePackLoader({ cacheDir: path.join(path.dirname(profilesPath), 'resource-packs'), externalCacheDirs: discoverLauncherPackDirs({ appData: appDataPath, userProfile }) })
     this.sessions = new Map()
@@ -847,9 +851,16 @@ class BotManager {
       const matching = (bot.inventory?.items?.() || []).filter((item) => !filter || itemNameMatches(item, filter))
       const droppable = matching.filter((item) => !locked.has(Number(item.slot)))
       if (matching.length > 0 && droppable.length === 0) throw codedError('LOCKED_SLOT', 'All matching inventory stacks are locked.')
+      let dropped = 0
       for (const item of droppable) {
         if (signal?.aborted) throw codedError('ABORTED', 'Macro run was aborted.')
+        if (dropped > 0) {
+          const pauseMs = Math.max(0, Number(this.containerClickDelay()) || 0)
+          if (pauseMs > 0) await delay(pauseMs)
+          if (signal?.aborted) throw codedError('ABORTED', 'Macro run was aborted.')
+        }
         await this.dropSlotItems(id, bot, session, item.slot, item.count)
+        dropped += 1
       }
       return { dropped: droppable.length }
     })
@@ -992,6 +1003,12 @@ class BotManager {
     let blocks = cached && cached.radius === safeRadius && cached.x === anchor.x && cached.y === anchor.y && cached.z === anchor.z && Date.now() - cached.at < cacheLifetime ? cached.blocks : null
     if (!blocks) {
       blocks = []
+      const isOpaqueFull = (b) => Boolean(
+        b && b.boundingBox === 'block' && !b.transparent &&
+        !WATER_NAMES.has(b.name) && !WATERLIKE_NAMES.has(b.name) &&
+        !/glass|leaves|ice|slab|stairs|fence|wall|door|trapdoor|chest|barrel|bed|banner|carpet|snow|pane|bars|spawner/.test(String(b.name || ''))
+      )
+      const cullHidden = safeRadius > 6 && !isOpaqueFull(bot.blockAt?.(new Vec3(anchor.x, anchor.y + 1, anchor.z), false))
       // At most 16,000 blocks and 594,441 cell probes (8 chunks, nine Y levels).
       // Visit horizontal rings near-to-far so dense worlds retain all nearby sides.
       scan: for (let ring = 0; ring <= safeRadius; ring += 1) {
@@ -1001,8 +1018,20 @@ class BotManager {
             const along = ring ? edge % (ring * 2) - ring : 0
             const x = ring ? [along, ring, -along, -ring][side] : 0
             const z = ring ? [-ring, along, ring, -along][side] : 0
-            const block = bot.blockAt?.(new Vec3(anchor.x + x, anchor.y + y, anchor.z + z), false)
+            const bx = anchor.x + x, by = anchor.y + y, bz = anchor.z + z
+            const block = bot.blockAt?.(new Vec3(bx, by, bz), false)
             if (!block || block.name === 'air' || block.name === 'cave_air' || block.name === 'void_air') continue
+            // MoreCulling-style hidden-block culling: skip buried opaque cubes
+            // surrounded on all 6 faces by opaque cubes (unreachable by POV rays).
+            if (cullHidden && isOpaqueFull(block) &&
+                isOpaqueFull(bot.blockAt?.(new Vec3(bx + 1, by, bz), false)) &&
+                isOpaqueFull(bot.blockAt?.(new Vec3(bx - 1, by, bz), false)) &&
+                isOpaqueFull(bot.blockAt?.(new Vec3(bx, by + 1, bz), false)) &&
+                isOpaqueFull(bot.blockAt?.(new Vec3(bx, by - 1, bz), false)) &&
+                isOpaqueFull(bot.blockAt?.(new Vec3(bx, by, bz + 1), false)) &&
+                isOpaqueFull(bot.blockAt?.(new Vec3(bx, by, bz - 1), false))) {
+              continue
+            }
             blocks.push({ x: block.position.x, y: block.position.y, z: block.position.z, name: String(block.name).slice(0, 80), solid: block.boundingBox === 'block', water: WATER_NAMES.has(block.name) || WATERLIKE_NAMES.has(block.name), shapes: boundedBlockShapes(block), stateId: Number.isSafeInteger(block.stateId) ? block.stateId : null })
             if (blocks.length >= 16000) break scan
           }
@@ -1250,6 +1279,9 @@ class BotManager {
     session.nearestChest = block ? chestLocation(session.bot, block) : null
     this.emitTelemetry(id)
     if (!session.account.autoDepositToChest || !block || !willDeposit) return
+    // GrimAC/Carpet parity: never open/click a container while movement keys are held.
+    this.releaseOwner?.(id, 'antiAfk')
+    if (this.hasMovementClaims?.(session)) return
     const lockedSlots = lockedSlotSet(session.account)
     const items = (session.bot.inventory?.items?.() || []).filter((item) => !lockedSlots.has(Number(item.slot)))
     if (!items.length) return
@@ -1265,6 +1297,9 @@ class BotManager {
           return opened
         }))
         session.activeDepositContainer = chest
+        const openPauseMs = Math.max(0, Number(this.containerClickDelay?.()) || 0)
+        if (openPauseMs > 0) await scope.wait(() => delay(openPauseMs))
+        let clicks = 0
         for (const item of items) {
           scope.check()
           if (session.safetyPending || !isDepositActive(session, depositRevision)) break
@@ -1272,7 +1307,14 @@ class BotManager {
           if (lockedSlotSet(session.account).has(slot)) continue
           const current = session.bot.inventory?.slots?.[slot]
           if (!current) continue
+          if (clicks > 0) {
+            const clickPauseMs = Math.max(0, Number(this.containerClickDelay?.()) || 0)
+            if (clickPauseMs > 0) await scope.wait(() => delay(clickPauseMs))
+            scope.check()
+            if (session.safetyPending || !isDepositActive(session, depositRevision)) break
+          }
           deposited += await scope.wait(() => transferPlayerSlot(session.bot, chest, slot, current.count))
+          clicks += 1
         }
         if (deposited > 0) {
           session.lastDepositAt = Date.now()
